@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: #FAFAFA;
+  color: #1A1A1A;
+}
+
+/* Custom scrollbar for lead list */
+.lead-list::-webkit-scrollbar {
+  width: 4px;
+}
+.lead-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lead-list::-webkit-scrollbar-thumb {
+  background: #D1D5DB;
+  border-radius: 2px;
+}
+
+/* Textarea styling */
+textarea:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #3B82F6;
+}
+
+/* Score bar animation */
+.score-fill {
+  transition: width 0.6s ease-out;
+}
