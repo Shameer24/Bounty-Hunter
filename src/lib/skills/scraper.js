@@ -7,7 +7,7 @@
 import * as cheerio from 'cheerio';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const TIMEOUT = 8_000;
+const TIMEOUT = 12_000;
 
 // Sub-pages to attempt
 const SUB_PAGES = ['/about', '/about-us', '/contact', '/contact-us', '/team', '/services'];

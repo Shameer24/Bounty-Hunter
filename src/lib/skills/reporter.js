@@ -10,7 +10,7 @@
  * @param {object} target  { business_name, domain }
  * @returns {object} Structured report data
  */
-export function generateReport(scored, target) {
+export function generateReport(scored, target, scraped) {
   return {
     domain: scored.domain || target.domain,
     business_name: target.business_name || scored.domain,
@@ -30,5 +30,7 @@ export function generateReport(scored, target) {
     },
     top_issues: scored.top_issues,
     recommendations: scored.recommendations,
+    // Contact email found on the site — used to pre-fill mailto: To field
+    to_email: scraped?.contact_info?.emails_found?.[0] || '',
   };
 }

@@ -123,7 +123,7 @@ async function auditTarget(target) {
   const scored = score(scraped, analyzed, target.domain);
 
   // Skill 5 + 6: Parallel (both are synchronous/fast, but keep the pattern)
-  const report = generateReport(scored, target);
+  const report = generateReport(scored, target, scraped);
   const email = draftEmail(scored, target);
 
   return {

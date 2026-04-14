@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { generateReportHtml } from '@/lib/reportHtml';
 
 const PILLAR_LABELS = {
   identity: 'Identity',
@@ -11,6 +12,13 @@ const PILLAR_LABELS = {
 
 export default function AuditReport({ lead }) {
   const [expanded, setExpanded] = useState(false);
+
+  const handleViewReport = () => {
+    const html = generateReportHtml(lead);
+    const blob = new Blob([html], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+  };
 
   if (!lead) {
     return (
@@ -65,6 +73,15 @@ export default function AuditReport({ lead }) {
           })}
         </div>
       </div>
+
+      {/* View Full Report button */}
+      <button
+        onClick={handleViewReport}
+        className="w-full py-3 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
+      >
+        <span>📄</span>
+        <span>View Full Report</span>
+      </button>
 
       {/* Top Issues */}
       {lead.top_issues?.length > 0 && (

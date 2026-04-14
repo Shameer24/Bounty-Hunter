@@ -245,7 +245,7 @@ export async function discover(query) {
       url: r.url,
     });
 
-    if (targets.length >= 10) break;
+    if (targets.length >= 5) break;
   }
 
   if (targets.length === 0) {

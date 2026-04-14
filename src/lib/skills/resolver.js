@@ -18,61 +18,56 @@ const PARKED_INDICATORS = [
  * @returns {Promise<{domain, status, resolved_url, redirect}>}
  */
 export async function resolve(domain) {
-  const url = domain.startsWith('http') ? domain : `https://${domain}`;
+  const httpsUrl = domain.startsWith('http') ? domain : `https://${domain}`;
+  const httpUrl = `http://${domain.replace(/^https?:\/\//, '')}`;
 
-  try {
-    const res = await fetch(url, {
-      method: 'GET',            // some servers reject HEAD
-      redirect: 'follow',
-      signal: AbortSignal.timeout(8_000),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      },
-    });
-
-    const finalUrl = res.url || url;
-    const redirected = finalUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, '');
-
-    // Quick parked-domain check on small pages
-    let parked = false;
+  // Try HTTPS first, then HTTP — be generous with what counts as 'live'
+  for (const url of [httpsUrl, httpUrl]) {
     try {
-      const text = (await res.text()).toLowerCase();
-      if (text.length < 20_000) {
-        parked = PARKED_INDICATORS.some(p => text.includes(p));
-      }
-    } catch { /* body may have been consumed or timed out */ }
-
-    if (parked) {
-      return { domain, status: 'parked', resolved_url: finalUrl, redirect: redirected };
-    }
-
-    if (res.ok || (res.status >= 300 && res.status < 400)) {
-      return {
-        domain,
-        status: redirected ? 'redirect' : 'live',
-        resolved_url: finalUrl,
-        redirect: redirected,
-      };
-    }
-
-    return { domain, status: 'down', resolved_url: null, redirect: false };
-  } catch (err) {
-    // Try HTTP as fallback
-    try {
-      const httpUrl = `http://${domain}`;
-      const res = await fetch(httpUrl, {
+      const res = await fetch(url, {
         method: 'GET',
         redirect: 'follow',
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(12_000),
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.5',
         },
       });
-      if (res.ok) {
-        return { domain, status: 'live', resolved_url: res.url || httpUrl, redirect: false };
-      }
-    } catch { /* also failed */ }
 
-    return { domain, status: 'down', resolved_url: null, redirect: false };
+      const finalUrl = res.url || url;
+      const redirected = finalUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, '');
+
+      // Parked check only on small pages and only on clear indicators
+      let parked = false;
+      let bodyText = '';
+      try {
+        bodyText = (await res.clone().text()).toLowerCase();
+        if (bodyText.length < 15_000) {
+          const strongParkedIndicators = ['for sale', 'buy this domain', 'domain for sale', 'this domain is for sale', 'parkingcrew', 'bodis.com', 'sedoparking'];
+          parked = strongParkedIndicators.some(p => bodyText.includes(p));
+        }
+      } catch { /* ignore */ }
+
+      if (parked) {
+        return { domain, status: 'parked', resolved_url: finalUrl, redirect: redirected, body_preview: bodyText.slice(0, 500) };
+      }
+
+      // Accept anything that loaded — even 4xx/5xx pages exist and can be audited
+      if (res.status < 500 || bodyText.length > 500) {
+        return {
+          domain,
+          status: redirected ? 'redirect' : 'live',
+          resolved_url: finalUrl,
+          redirect: redirected,
+          ssl: url.startsWith('https'),
+        };
+      }
+    } catch (err) {
+      // SSL errors, cert issues etc — try next URL
+      continue;
+    }
   }
+
+  return { domain, status: 'down', resolved_url: null, redirect: false };
 }
