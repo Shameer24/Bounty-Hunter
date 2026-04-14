@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { generateReportHtml } from '@/lib/reportHtml';
+import { generateSampleSiteHtml } from '@/lib/sampleSiteHtml';
 
 const PILLAR_LABELS = {
   identity: 'Identity',
@@ -15,6 +16,13 @@ export default function AuditReport({ lead }) {
 
   const handleViewReport = () => {
     const html = generateReportHtml(lead);
+    const blob = new Blob([html], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+  };
+
+  const handleViewSample = () => {
+    const html = generateSampleSiteHtml(lead);
     const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
@@ -74,15 +82,6 @@ export default function AuditReport({ lead }) {
         </div>
       </div>
 
-      {/* View Full Report button */}
-      <button
-        onClick={handleViewReport}
-        className="w-full py-3 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
-      >
-        <span>📄</span>
-        <span>View Full Report</span>
-      </button>
-
       {/* Top Issues */}
       {lead.top_issues?.length > 0 && (
         <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100">
@@ -100,6 +99,24 @@ export default function AuditReport({ lead }) {
         </div>
       )}
 
+      {/* Action Buttons */}
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          onClick={handleViewReport}
+          className="py-3 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 transition-colors flex items-center justify-center gap-2 text-sm"
+        >
+          <span>📄</span>
+          <span>View Audit Report</span>
+        </button>
+        <button
+          onClick={handleViewSample}
+          className="py-3 bg-purple-600 text-white font-semibold rounded-xl hover:bg-purple-700 transition-colors flex items-center justify-center gap-2 text-sm"
+        >
+          <span>🎨</span>
+          <span>View Sample Redesign</span>
+        </button>
+      </div>
+
       {/* Expandable Full Details */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
         <button
@@ -112,7 +129,6 @@ export default function AuditReport({ lead }) {
 
         {expanded && (
           <div className="px-6 pb-6 space-y-6 border-t border-gray-100 pt-4">
-            {/* Pillar detail cards */}
             {Object.entries(PILLAR_LABELS).map(([key, label]) => {
               const score = lead.pillar_scores?.[key] ?? 0;
               const findings = lead.pillar_findings?.[key] || [];
@@ -138,7 +154,6 @@ export default function AuditReport({ lead }) {
               );
             })}
 
-            {/* Recommendations */}
             {lead.recommendations?.length > 0 && (
               <div>
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
@@ -160,10 +175,6 @@ export default function AuditReport({ lead }) {
     </div>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function gradeTextColor(grade) {
   switch (grade) {
