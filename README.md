@@ -38,6 +38,18 @@ POST /api/audit { query }
 
 The pipeline is composed of 8 discrete "skills" that each do one thing well. They run in parallel where possible (`Promise.allSettled` for domain checking and scrape/analyze pairs) and stream progress to the frontend in real-time.
 
+### Model Selection Rationale
+
+| Step | Model | Why This Model | Fallback |
+|---|---|---|---|
+| Domain discovery | None | Deterministic generation — no language task, zero cost | — |
+| Scraping | None | Structured data extraction — Cheerio + Playwright, not language | — |
+| Visual design scoring | **Claude Haiku Vision** | Design quality is a visual judgment. Only a model can actually see the page. Haiku is used because perception doesn't require deep reasoning — a cheap model sees the same screenshot as an expensive one. | HTML/CSS heuristics |
+| Email drafting | **Claude Haiku** | Bounded, structured writing task. We have all the data — we just need fluent prose. Fast and cheap; Sonnet would be overkill. | Template-based draft |
+| Daily orchestration | **OpenClaw (Claude)** | Complex multi-step reasoning: read JSON results, decide what to draft, act on Gmail, compose a summary. This is the task that needs a capable model. | Manual cron call |
+
+This is the core Model Jockey principle applied: don't use an expensive model for a task a cheap one handles equally well. Vision scoring and email drafting cap at Haiku. The orchestration layer (OpenClaw) is where the reasoning budget goes.
+
 ### Design Decisions
 
 **Why code-driven domain generation instead of search APIs?** Premium domain hunting is about the domain name itself, not what Google returns. Generating `plumber.com`, `plumbing.com`, `theplumber.com` from the keyword "plumber" is deterministic, free, and targets exactly the right kind of lead — a valuable domain with a weak website.

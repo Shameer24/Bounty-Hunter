@@ -108,7 +108,7 @@ async function auditTarget(target) {
   const scored = score(scraped, analyzed, target.domain);
 
   const report = generateReport(scored, target, scraped, analyzed);
-  const email = draftEmail(scored, target);
+  const email = await draftEmail(scored, target);
 
   return {
     ...report,

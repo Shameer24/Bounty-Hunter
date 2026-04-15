@@ -2,22 +2,115 @@
  * Skill 6 — Email Drafter
  *
  * Generates a personalized cold outreach email based on audit findings.
- * Tailored for premium domain outreach — the hook is the domain's value
- * vs. the website's current state.
  *
- * Rules:
+ * Primary path:  Claude Haiku — reads the actual audit data and writes a
+ *                genuinely personalized email. Chosen because the task is
+ *                bounded and structured: we have all the data, we just need
+ *                fluent prose. Haiku is fast and cheap for this.
+ *
+ * Fallback path: Template-based draft — used when ANTHROPIC_API_KEY is not
+ *                set or if the API call fails.
+ *
+ * Rules (both paths):
  *  - 150–250 words
- *  - Hook (domain value) → 2–3 specific findings → offer report → CTA
- *  - Professional, direct, helpful. No hype.
+ *  - Hook → 2–3 specific findings → offer report → soft CTA
+ *  - Professional, direct, no hype
  *  - Placeholders: [YOUR NAME], [YOUR COMPANY], [YOUR EMAIL], [YOUR PHONE]
  */
+
+import Anthropic from '@anthropic-ai/sdk';
+
+let _client = null;
+
+function getClient() {
+  if (!_client && process.env.ANTHROPIC_API_KEY) {
+    _client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  }
+  return _client;
+}
 
 /**
  * @param {object} scored  Output from scorer.js
  * @param {object} target  { business_name, domain }
- * @returns {{ email_subject: string, email_body: string }}
+ * @returns {Promise<{ email_subject: string, email_body: string }>}
  */
-export function draftEmail(scored, target) {
+export async function draftEmail(scored, target) {
+  const client = getClient();
+
+  if (client) {
+    try {
+      return await draftWithClaude(client, scored, target);
+    } catch (err) {
+      console.warn('[drafter] Claude draft failed, using template:', err.message);
+    }
+  }
+
+  return draftFromTemplate(scored, target);
+}
+
+// ---------------------------------------------------------------------------
+// Primary path — Claude Haiku
+// ---------------------------------------------------------------------------
+
+async function draftWithClaude(client, scored, target) {
+  const domain = scored.domain || target.domain;
+  const name = target.business_name || domain;
+  const grade = scored.grade;
+  const totalScore = scored.total_score;
+  const topIssues = scored.top_issues || [];
+
+  const domainWord = domain.split('.')[0];
+  const isPremiumDotCom = domain.endsWith('.com') && domainWord.length <= 12;
+
+  const prompt = `You are drafting a cold outreach email for a web consultant who audits underperforming websites.
+
+Domain audited: ${domain}${isPremiumDotCom ? ' (short, premium .com — worth acknowledging)' : ''}
+Business name: ${name}
+Audit score: ${totalScore}/100 — grade ${grade}
+
+Top issues found on the site:
+${topIssues.slice(0, 3).map((issue, i) => `${i + 1}. ${issue}`).join('\n')}
+
+Write the email body (NOT the subject line). Follow these rules exactly:
+- 150–200 words total
+- Open with a specific, grounded observation about this domain or site — not generic
+- Weave 2–3 of the findings naturally into prose — no numbered lists, no bullet points
+- Mention there is a full audit report and a redesign preview available to share
+- End with a soft CTA: reply to this email or give me a call — no pressure
+- Tone: professional, direct, helpful — no exclamation marks, no hype
+- Close with these exact placeholder lines (preserve formatting):
+
+Best,
+[YOUR NAME]
+[YOUR COMPANY]
+[YOUR EMAIL]
+[YOUR PHONE]
+
+---
+*Drafted with AI assistance. Verify findings before sending.*
+
+Return only the email body. No subject line. No preamble.`;
+
+  const response = await client.messages.create({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 500,
+    messages: [{ role: 'user', content: prompt }],
+  });
+
+  const body = response.content[0]?.text?.trim();
+  if (!body) throw new Error('Empty response from Claude');
+
+  return {
+    email_subject: `${domain} — quick website audit`,
+    email_body: body,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fallback path — template-based draft
+// ---------------------------------------------------------------------------
+
+function draftFromTemplate(scored, target) {
   const domain = scored.domain || target.domain;
   const name = target.business_name || domain;
   const grade = scored.grade;
@@ -28,12 +121,10 @@ export function draftEmail(scored, target) {
   const findingsText = buildFindings(scored, topIssues);
 
   const scoreContext = totalScore <= 40
-    ? `That puts it in the "${grade}" range, which means there's significant room for improvement.`
+    ? `That puts it in the "${grade}" range — there's significant room for improvement.`
     : totalScore <= 60
     ? `A few targeted changes could move this into solid territory.`
     : `The fundamentals are there — a few fixes would make a real difference.`;
-
-  const subject = `${domain} — quick website audit`;
 
   const body = `Hi,
 
@@ -43,13 +134,7 @@ ${findingsText}
 
 Overall, the site scored ${totalScore}/100 across the basics — mobile experience, contact accessibility, trust signals, and navigation. ${scoreContext}
 
-I put together two things for you:
-
-📄 Full Audit Report — the specific findings and scores:
-[YOUR_SITE_URL]/api/view/report?domain=${encodeURIComponent(domain)}
-
-✨ Redesign Preview — what the site could look like with these issues addressed:
-[YOUR_SITE_URL]/api/view/preview?domain=${encodeURIComponent(domain)}
+I have a full audit report and a redesign preview ready to share — showing exactly what's holding the site back and what a fix could look like.
 
 If any of this is useful or you'd like to talk through it, just reply to this email${target.phone ? ' or give me a call' : ''}.
 
@@ -60,17 +145,15 @@ Best,
 [YOUR PHONE]
 
 ---
-*Drafted by an AI audit tool. All findings are based on automated analysis and should be verified.*`;
+*Drafted with AI assistance. Verify findings before sending.*`;
 
-  return { email_subject: subject, email_body: body };
+  return {
+    email_subject: `${domain} — quick website audit`,
+    email_body: body,
+  };
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function buildHook(domain, name, totalScore) {
-  // Detect if it's a premium short domain
   const parts = domain.split('.');
   const word = parts[0].replace(/^www$/, parts[1] || '');
   const isShort = word.length <= 12;
@@ -94,7 +177,6 @@ function buildFindings(scored, topIssues) {
     findings.push(topIssues[i]);
   }
 
-  // If not enough top issues, pull from pillar findings
   if (findings.length < 2) {
     for (const pillar of ['design', 'contact', 'identity', 'links']) {
       const pillarFindings = scored.scores[pillar]?.findings || [];
