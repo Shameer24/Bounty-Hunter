@@ -2,9 +2,11 @@
  * Skill 2 — Site Scraper
  *
  * Fetches homepage + common sub-pages, extracts structured data for scoring.
+ * Uses Playwright fallback when normal fetch is blocked.
  */
 
 import * as cheerio from 'cheerio';
+import { fetchWithBrowser } from './browserFetch.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const TIMEOUT = 12_000;
@@ -25,23 +27,76 @@ const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const ADDRESS_RE = /\d{1,5}\s+[\w\s]+(?:St|Street|Ave|Avenue|Blvd|Boulevard|Dr|Drive|Rd|Road|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway)\.?(?:[,\s]+[\w\s]+)?(?:[,\s]+[A-Z]{2})?(?:\s+\d{5})?/gi;
 
 // ---------------------------------------------------------------------------
-// Fetcher helper
+// Fetcher helper with browser fallback
 // ---------------------------------------------------------------------------
 
 async function fetchPage(url) {
+  const start = Date.now();
+
   try {
-    const start = Date.now();
     const res = await fetch(url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT),
       headers: { 'User-Agent': UA },
     });
+
     const loadTime = Date.now() - start;
-    if (!res.ok) return { html: null, status: res.status, loadTime };
-    const html = await res.text();
-    return { html, status: res.status, loadTime };
+    const html = res.ok ? await res.text() : null;
+
+    // If blocked or bad response, try browser fallback
+    if (!html || res.status === 401 || res.status === 403) {
+      const browserRes = await fetchWithBrowser(url, { timeout: 15_000 });
+      if (browserRes.ok && browserRes.html) {
+        return {
+          html: browserRes.html,
+          status: browserRes.status || 200,
+          loadTime: Date.now() - start,
+          finalUrl: browserRes.url || url,
+          used_browser: true,
+          blocked: browserRes.blocked,
+        };
+      }
+
+      return {
+        html,
+        status: res.status,
+        loadTime,
+        finalUrl: res.url || url,
+        used_browser: false,
+        blocked: res.status === 401 || res.status === 403,
+      };
+    }
+
+    return {
+      html,
+      status: res.status,
+      loadTime,
+      finalUrl: res.url || url,
+      used_browser: false,
+      blocked: false,
+    };
   } catch {
-    return { html: null, status: 0, loadTime: 0 };
+    const browserRes = await fetchWithBrowser(url, { timeout: 15_000 });
+
+    if (browserRes.ok && browserRes.html) {
+      return {
+        html: browserRes.html,
+        status: browserRes.status || 200,
+        loadTime: Date.now() - start,
+        finalUrl: browserRes.url || url,
+        used_browser: true,
+        blocked: browserRes.blocked,
+      };
+    }
+
+    return {
+      html: null,
+      status: 0,
+      loadTime: Date.now() - start,
+      finalUrl: url,
+      used_browser: false,
+      blocked: false,
+    };
   }
 }
 
@@ -75,31 +130,62 @@ export async function scrape(resolvedUrl) {
   });
 
   const navLinks = [];
-  $('nav a[href], header a[href], [role="navigation"] a[href]').each((_i, el) => {
+  // Broader nav detection: semantic tags + common class/id patterns
+  const navSelector = [
+    'nav a[href]',
+    'header a[href]',
+    '[role="navigation"] a[href]',
+    '[class*="nav"] a[href]',
+    '[id*="nav"] a[href]',
+    '[class*="menu"] a[href]',
+    '[id*="menu"] a[href]',
+  ].join(', ');
+  $(navSelector).each((_i, el) => {
     const href = $(el).attr('href');
     if (href && !href.startsWith('#') && !href.startsWith('javascript')) navLinks.push(href);
   });
 
-  // Social links
+  // Social links — check both href and onclick attributes
   const socialLinks = [];
-  for (const link of allLinks) {
+  $('a[href]').each((_i, el) => {
+    const href = $(el).attr('href') || '';
     for (const platform of SOCIAL_PLATFORMS) {
-      if (link.includes(platform)) {
-        socialLinks.push(link);
+      if (href.includes(platform)) {
+        socialLinks.push(href);
         break;
       }
     }
-  }
+  });
 
-  // Footer links
+  // Footer links — look in <footer> tag AND common footer class/id patterns
   const footerLinks = [];
-  $('footer a[href]').each((_i, el) => {
-    const href = $(el).attr('href');
+  const footerSelector = [
+    'footer a[href]',
+    '[class*="footer"] a[href]',
+    '[id*="footer"] a[href]',
+    '[class*="Footer"] a[href]',
+    '[id*="Footer"] a[href]',
+  ].join(', ');
+  const utilityKeywords = ['privacy', 'terms', 'sitemap', 'legal', 'cookie', 'policy', 'disclaimer', 'conditions', 'accessibility', 'copyright'];
+  $(footerSelector).each((_i, el) => {
+    const href = $(el).attr('href') || '';
     const text = $(el).text().trim().toLowerCase();
-    if (href && (text.includes('privacy') || text.includes('terms') || text.includes('sitemap') || text.includes('legal'))) {
-      footerLinks.push({ href, text });
+    const hrefLower = href.toLowerCase();
+    if (href && (utilityKeywords.some(k => text.includes(k)) || utilityKeywords.some(k => hrefLower.includes(k)))) {
+      footerLinks.push({ href, text: text || href });
     }
   });
+
+  // Also scan ALL links for utility pages by URL pattern (catches sites without <footer> tag)
+  if (footerLinks.length === 0) {
+    for (const link of allLinks) {
+      const lower = link.toLowerCase();
+      if (utilityKeywords.some(k => lower.includes(k))) {
+        footerLinks.push({ href: link, text: lower });
+      }
+      if (footerLinks.length >= 5) break;
+    }
+  }
 
   // --- Contact info from homepage ---
   const bodyText = $('body').text();
@@ -107,11 +193,29 @@ export async function scrape(resolvedUrl) {
   const phonesFound = [...new Set((bodyText.match(PHONE_RE) || []))].filter(p => p.replace(/\D/g, '').length >= 7).slice(0, 5);
   const addressFound = (bodyText.match(ADDRESS_RE) || [])[0] || null;
 
-  // Check for contact form
-  const hasContactForm = !!($('form').length && ($('input[type="email"]').length || $('input[name*="email"]').length || $('textarea').length));
+  // Check for contact form — broader detection
+  const hasContactForm = !!(
+    $('form').length && (
+      $('input[type="email"]').length ||
+      $('input[name*="email"]').length ||
+      $('input[name*="Email"]').length ||
+      $('input[placeholder*="email" i]').length ||
+      $('textarea').length ||
+      $('input[name*="phone"]').length ||
+      $('input[name*="name"]').length ||
+      $('[class*="contact-form"]').length ||
+      $('[id*="contact-form"]').length ||
+      $('[class*="wpcf7"]').length // WordPress Contact Form 7
+    )
+  );
 
   // Check for map embed
-  const hasMapEmbed = !!($('iframe[src*="google.com/maps"]').length || $('iframe[src*="maps.google"]').length || $('a[href*="maps.google"]').length || $('a[href*="goo.gl/maps"]').length);
+  const hasMapEmbed = !!(
+    $('iframe[src*="google.com/maps"]').length ||
+    $('iframe[src*="maps.google"]').length ||
+    $('a[href*="maps.google"]').length ||
+    $('a[href*="goo.gl/maps"]').length
+  );
 
   // --- Content signals ---
   const aboutKeywords = ['about us', 'our story', 'who we are', 'our mission', 'our company'];
@@ -122,7 +226,9 @@ export async function scrape(resolvedUrl) {
   const bodyLower = bodyText.toLowerCase();
   const hasAboutText = aboutKeywords.some(k => bodyLower.includes(k));
   const hasTeamSection = teamKeywords.some(k => bodyLower.includes(k));
-  const hasTestimonials = testimonialKeywords.some(k => bodyLower.includes(k)) || !!$('[class*="testimonial"], [class*="review"], [class*="rating"]').length;
+  const hasTestimonials = testimonialKeywords.some(k => bodyLower.includes(k)) || !!$(
+    '[class*="testimonial"], [class*="Testimonial"], [class*="review"], [class*="Review"], [class*="rating"], [class*="Rating"], [class*="quote"], [id*="testimonial"], [id*="review"]'
+  ).length;
   const hasCertifications = certKeywords.some(k => bodyLower.includes(k));
 
   // Business name from H1 or title
@@ -145,7 +251,8 @@ export async function scrape(resolvedUrl) {
   for (const r of subPageResults) {
     if (r.status !== 'fulfilled') continue;
     const { path, html: pageHtml, status } = r.value;
-    if (status === 200 && pageHtml) {
+
+    if (status >= 200 && status < 400 && pageHtml) {
       pagesFound.push(path);
       const $page = cheerio.load(pageHtml);
       const pageText = $page('main, article, .content, #content, body').text().trim();
@@ -153,14 +260,21 @@ export async function scrape(resolvedUrl) {
       if (path.includes('about') && pageText.length > 20) {
         aboutTextSnippet = pageText.slice(0, 500);
       }
+
       if (path.includes('contact')) {
         contactPageExists = true;
-        // Check contact page for additional info
         const contactText = $page('body').text();
-        if (!emailsFound.length) emailsFound.push(...(contactText.match(EMAIL_RE) || []).slice(0, 3));
-        if (!phonesFound.length) phonesFound.push(...(contactText.match(PHONE_RE) || []).filter(p => p.replace(/\D/g, '').length >= 7).slice(0, 3));
-        if (!hasContactForm) {
-          // re-check the contact page for forms
+
+        if (!emailsFound.length) {
+          emailsFound.push(...(contactText.match(EMAIL_RE) || []).slice(0, 3));
+        }
+
+        if (!phonesFound.length) {
+          phonesFound.push(
+            ...(contactText.match(PHONE_RE) || [])
+              .filter(p => p.replace(/\D/g, '').length >= 7)
+              .slice(0, 3)
+          );
         }
       }
     } else {
@@ -168,58 +282,63 @@ export async function scrape(resolvedUrl) {
     }
   }
 
-  // --- Check broken internal links (sample first 20) ---
-  const internalLinks = allLinks
-    .filter(l => l.startsWith('/') || l.startsWith(base))
-    .map(l => l.startsWith('/') ? `${base}${l}` : l)
-    .slice(0, 20);
-
+  // --- Check broken internal links (skip aggressive checks when browser fallback was needed) ---
   const brokenLinks = [];
-  const linkChecks = await Promise.allSettled(
-    internalLinks.slice(0, 15).map(async (link) => {
-      try {
-        const res = await fetch(link, {
-          method: 'HEAD',
-          redirect: 'follow',
-          signal: AbortSignal.timeout(5_000),
-          headers: { 'User-Agent': UA },
-        });
-        if (res.status === 404) return link;
-        return null;
-      } catch {
-        return null; // timeout or error ≠ broken
-      }
-    })
-  );
-  for (const r of linkChecks) {
-    if (r.status === 'fulfilled' && r.value) brokenLinks.push(r.value);
-  }
-
-  // Check external links (sample)
-  const externalLinks = allLinks
-    .filter(l => l.startsWith('http') && !l.includes(new URL(base).hostname))
-    .filter(l => !SOCIAL_PLATFORMS.some(s => l.includes(s)))
-    .slice(0, 10);
-
   const brokenExternalLinks = [];
-  const extChecks = await Promise.allSettled(
-    externalLinks.slice(0, 5).map(async (link) => {
-      try {
-        const res = await fetch(link, {
-          method: 'HEAD',
-          redirect: 'follow',
-          signal: AbortSignal.timeout(5_000),
-          headers: { 'User-Agent': UA },
-        });
-        if (res.status >= 400) return link;
-        return null;
-      } catch {
-        return null;
-      }
-    })
-  );
-  for (const r of extChecks) {
-    if (r.status === 'fulfilled' && r.value) brokenExternalLinks.push(r.value);
+  let externalLinks = [];
+
+  if (!homepage.used_browser) {
+    const internalLinks = allLinks
+      .filter(l => l.startsWith('/') || l.startsWith(base))
+      .map(l => l.startsWith('/') ? `${base}${l}` : l)
+      .slice(0, 20);
+
+    const linkChecks = await Promise.allSettled(
+      internalLinks.slice(0, 10).map(async (link) => {
+        try {
+          const res = await fetch(link, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: AbortSignal.timeout(5_000),
+            headers: { 'User-Agent': UA },
+          });
+          if (res.status === 404) return link;
+          return null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    for (const r of linkChecks) {
+      if (r.status === 'fulfilled' && r.value) brokenLinks.push(r.value);
+    }
+
+    externalLinks = allLinks
+      .filter(l => l.startsWith('http') && !l.includes(new URL(base).hostname))
+      .filter(l => !SOCIAL_PLATFORMS.some(s => l.includes(s)))
+      .slice(0, 10);
+
+    const extChecks = await Promise.allSettled(
+      externalLinks.slice(0, 5).map(async (link) => {
+        try {
+          const res = await fetch(link, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: AbortSignal.timeout(5_000),
+            headers: { 'User-Agent': UA },
+          });
+          if (res.status >= 400) return link;
+          return null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    for (const r of extChecks) {
+      if (r.status === 'fulfilled' && r.value) brokenExternalLinks.push(r.value);
+    }
   }
 
   // --- Accessibility checks ---
@@ -235,9 +354,11 @@ export async function scrape(resolvedUrl) {
   const bodyFontSize = extractFontSize($, homepage.html);
 
   return {
-    url: resolvedUrl,
+    url: homepage.finalUrl || resolvedUrl,
+    raw_html: homepage.html,
     homepage_loaded: true,
     load_time_ms: homepage.loadTime,
+    used_browser_fallback: !!homepage.used_browser,
     pages_found: pagesFound,
     pages_not_found: pagesNotFound,
     meta: {
@@ -286,23 +407,23 @@ export async function scrape(resolvedUrl) {
 // ---------------------------------------------------------------------------
 
 function extractFontSize($, html) {
-  // Check inline style on body
   const bodyStyle = $('body').attr('style') || '';
   const match = bodyStyle.match(/font-size:\s*(\d+)/);
   if (match) return parseInt(match[1], 10);
 
-  // Check for font-size in <style> tags
   const styleMatch = html.match(/body\s*\{[^}]*font-size:\s*(\d+)/);
   if (styleMatch) return parseInt(styleMatch[1], 10);
 
-  return 16; // browser default
+  return 16;
 }
 
 function emptyResult(url, ssl, loadTime) {
   return {
     url,
+    raw_html: '',
     homepage_loaded: false,
     load_time_ms: loadTime,
+    used_browser_fallback: false,
     pages_found: [],
     pages_not_found: SUB_PAGES,
     meta: { title: '', description: '', viewport_tag: false, ssl, favicon: false },

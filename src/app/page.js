@@ -29,7 +29,7 @@ export default function Home() {
     setError(null);
     setLeads([]);
     setSelectedLead(null);
-    setProgress({ message: 'Finding businesses...', completed: 0, total: 0, targets: [] });
+    setProgress({ message: 'Finding premium domains...', completed: 0, total: 0, targets: [] });
 
     try {
       const response = await fetch('/api/audit', {

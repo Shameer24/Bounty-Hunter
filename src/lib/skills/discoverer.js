@@ -1,197 +1,164 @@
 /**
- * Skill 0 — Business Discoverer
+ * Skill 0 — Premium Domain Discoverer
  *
- * Takes a natural-language query like "plumbers in Chicago" and returns
- * 5–10 independent local businesses with live websites.
+ * Takes a keyword like "plumber" and generates premium single-word domain
+ * variations (plumber.com, plumbing.com, theplumber.com, etc.).
+ * Then checks which ones are live — those are audit targets.
  *
- * Strategy:
- *  1. If SERP_API_KEY is set → use SerpAPI (most reliable)
- *  2. Fallback → scrape DuckDuckGo HTML results
+ * The thesis: a short .com domain has real value, but many sit behind
+ * outdated or broken websites. Those are leads.
  */
 
-import * as cheerio from 'cheerio';
-
 // ---------------------------------------------------------------------------
-// Domains to skip (directories, social platforms, franchises)
+// Domain generation
 // ---------------------------------------------------------------------------
 
-const SKIP_DOMAINS = new Set([
-  'yelp.com', 'yellowpages.com', 'google.com', 'angi.com', 'houzz.com',
-  'thumbtack.com', 'bbb.org', 'facebook.com', 'instagram.com', 'twitter.com',
-  'linkedin.com', 'youtube.com', 'homeadvisor.com', 'angieslist.com',
-  'mapquest.com', 'manta.com', 'superpages.com', 'whitepages.com',
-  'porch.com', 'nextdoor.com', 'tripadvisor.com', 'amazon.com', 'apple.com',
-  'wikipedia.org', 'reddit.com', 'pinterest.com', 'tiktok.com', 'x.com',
-  'bark.com', 'expertise.com', 'chamberofcommerce.com', 'foursquare.com',
-  'citysearch.com', 'merchantcircle.com', 'kudzu.com', 'dexknows.com',
-  'hotfrog.com', 'brownbook.net', 'cylex.us.com', 'storeboard.com',
-  'alignable.com', 'glassdoor.com', 'indeed.com', 'craigslist.org',
-]);
+const TLDS = ['.com', '.net', '.org', '.co', '.us'];
 
-const CHAIN_KEYWORDS = [
-  'homedepot', 'lowes', 'roto-rooter', 'mr-rooter', 'servicemaster',
-  'stanley-steemer', 'molly-maid', 'merry-maids', 'servpro', 'coit',
-  'aaaplumbing', 'benjaminfranklinplumbing', 'onehourheatandair',
-];
+/**
+ * Generate domain candidates from a keyword.
+ * e.g. "plumber" → plumber.com, plumbing.com, plumbers.com, theplumber.com, etc.
+ */
+function generateDomainCandidates(keyword) {
+  const word = keyword.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!word) return [];
+
+  const variations = new Set();
+
+  // Exact word across TLDs
+  for (const tld of TLDS) {
+    variations.add(word + tld);
+  }
+
+  // Common morphological variations (.com only for these)
+  const suffixes = ['s', 'ing', 'er', 'ers', 'ly', 'pro', 'hub', 'zone', 'now', 'go', 'my'];
+  const prefixes = ['the', 'my', 'get', 'go', 'pro', 'best', 'top', 'all'];
+
+  for (const s of suffixes) {
+    if (!word.endsWith(s)) {
+      variations.add(word + s + '.com');
+    }
+  }
+
+  for (const p of prefixes) {
+    variations.add(p + word + '.com');
+  }
+
+  // Handle special plurals/verb forms
+  if (word.endsWith('er')) {
+    variations.add(word.slice(0, -2) + 'ing.com'); // plumber → plumbing
+    variations.add(word + 's.com');                  // plumber → plumbers
+  }
+  if (word.endsWith('ing')) {
+    variations.add(word.slice(0, -3) + 'er.com');   // plumbing → plumber
+    variations.add(word.slice(0, -3) + 'ers.com');  // plumbing → plumbers
+  }
+  if (word.endsWith('ist')) {
+    variations.add(word + 's.com');                  // dentist → dentists
+  }
+
+  return [...variations];
+}
 
 // ---------------------------------------------------------------------------
-// Helpers
+// DNS / live check
 // ---------------------------------------------------------------------------
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-function domainFromUrl(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '').toLowerCase();
-  } catch {
-    return null;
-  }
-}
+/**
+ * Check if a domain has a live website (not just DNS — an actual HTTP response).
+ * Returns null if down, or { domain, url, title } if live.
+ */
+async function checkDomain(domain) {
+  const urls = [`https://${domain}`, `http://${domain}`];
 
-function shouldSkip(domain) {
-  if (!domain) return true;
-  for (const skip of SKIP_DOMAINS) {
-    if (domain === skip || domain.endsWith('.' + skip)) return true;
-  }
-  if (domain.endsWith('.gov') || domain.endsWith('.edu')) return true;
-  const flat = domain.replace(/[^a-z]/g, '');
-  for (const chain of CHAIN_KEYWORDS) {
-    if (flat.includes(chain)) return true;
-  }
-  return false;
-}
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8_000),
+        headers: { 'User-Agent': UA },
+      });
 
-function extractBusinessName(title, domain) {
-  if (!title) {
-    return domain
-      .replace(/\.(com|net|org|co|io)$/i, '')
-      .replace(/[-_]/g, ' ')
-      .replace(/\b\w/g, c => c.toUpperCase());
-  }
-  // Take the first segment before common separators
-  let name = title.split(/\s*[|–—·•]\s*/)[0].trim();
-  if (name.length < 2 || name.length > 80) {
-    name = title.split(/\s*-\s*/)[0].trim();
-  }
-  return name || domain;
-}
+      if (res.status >= 500) continue;
 
-// ---------------------------------------------------------------------------
-// SerpAPI search (primary, if key is present)
-// ---------------------------------------------------------------------------
+      // Read enough body to extract a title
+      const html = await res.text();
+      if (!html || html.length < 100) continue;
 
-async function searchSerpAPI(query) {
-  const key = process.env.SERP_API_KEY;
-  if (!key) return null;
+      // Extract title for business name
+      const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+      const rawTitle = titleMatch ? titleMatch[1].trim() : '';
 
-  const params = new URLSearchParams({
-    q: `${query} website`,
-    api_key: key,
-    engine: 'google',
-    num: 20,
-  });
-
-  const res = await fetch(`https://serpapi.com/search.json?${params}`, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) return null;
-
-  const data = await res.json();
-  const organic = data.organic_results || [];
-
-  return organic.map(r => ({
-    title: r.title || '',
-    url: r.link || '',
-    domain: domainFromUrl(r.link),
-    snippet: r.snippet || '',
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// DuckDuckGo HTML scraping (fallback)
-// ---------------------------------------------------------------------------
-
-async function searchDDG(query) {
-  const body = `q=${encodeURIComponent(query + ' website')}&kl=us-en`;
-  const res = await fetch('https://html.duckduckgo.com/html/', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': UA,
-    },
-    body,
-    signal: AbortSignal.timeout(10_000),
-  });
-
-  if (!res.ok) throw new Error(`DuckDuckGo returned ${res.status}`);
-
-  const html = await res.text();
-  const $ = cheerio.load(html);
-  const results = [];
-
-  $('.result__body').each((_i, el) => {
-    const linkEl = $(el).find('.result__a');
-    const snippetEl = $(el).find('.result__snippet');
-    let href = linkEl.attr('href') || '';
-    const title = linkEl.text().trim();
-    const snippet = snippetEl.text().trim();
-
-    // DDG wraps URLs via redirect
-    if (href.includes('uddg=')) {
-      try {
-        const u = new URL(href, 'https://duckduckgo.com');
-        href = decodeURIComponent(u.searchParams.get('uddg') || '');
-      } catch {
-        return;
-      }
+      return {
+        domain,
+        url: res.url || url,
+        title: rawTitle,
+        bodyLength: html.length,
+      };
+    } catch {
+      continue;
     }
+  }
 
-    const domain = domainFromUrl(href);
-    if (domain) results.push({ title, url: href, domain, snippet });
-  });
-
-  return results;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
-// Google search scraping (second fallback)
+// Name extraction
 // ---------------------------------------------------------------------------
 
-async function searchGoogle(query) {
-  const q = encodeURIComponent(`${query} website`);
-  const res = await fetch(`https://www.google.com/search?q=${q}&num=20&hl=en`, {
-    headers: { 'User-Agent': UA },
-    signal: AbortSignal.timeout(10_000),
-  });
+/**
+ * Derive a business name from the domain's page title or domain itself.
+ * For premium domains, the domain name IS often the brand.
+ */
+function extractName(title, domain) {
+  const domainName = domain
+    .replace(/^www\./, '')
+    .replace(/\.(com|net|org|co|io|us|biz|info)$/i, '')
+    .replace(/[-_]/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase())
+    .trim();
 
-  if (!res.ok) throw new Error(`Google returned ${res.status}`);
+  if (!title || title.length < 3) return domainName;
 
-  const html = await res.text();
-  const $ = cheerio.load(html);
-  const results = [];
-
-  $('a[href^="/url?"]').each((_i, el) => {
-    const href = $(el).attr('href') || '';
-    const params = new URLSearchParams(href.replace('/url?', ''));
-    const url = params.get('q') || '';
-    const title = $(el).text().trim();
-    const domain = domainFromUrl(url);
-    if (domain) results.push({ title, url, domain, snippet: '' });
-  });
-
-  // Alternative selector
-  if (results.length === 0) {
-    $('a').each((_i, el) => {
-      const href = $(el).attr('href') || '';
-      if (!href.startsWith('http')) return;
-      if (href.includes('google.com')) return;
-      const domain = domainFromUrl(href);
-      const title = $(el).text().trim();
-      if (domain && title.length > 3) {
-        results.push({ title, url: href, domain, snippet: '' });
-      }
-    });
+  // Split title on common separators, try each segment
+  const segments = title.split(/\s*[|–—·•]\s*/);
+  for (const seg of segments) {
+    const cleaned = seg.trim();
+    if (cleaned.length >= 3 && cleaned.length < 80 && isLikelyName(cleaned)) {
+      return cleaned;
+    }
   }
 
-  return results;
+  // Try splitting on dashes
+  const dashSegments = title.split(/\s*-\s*/);
+  for (const seg of dashSegments) {
+    const cleaned = seg.trim();
+    if (cleaned.length >= 3 && cleaned.length < 80 && isLikelyName(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  return domainName;
+}
+
+/**
+ * Reject taglines and phrases that aren't real business names.
+ */
+function isLikelyName(str) {
+  const lower = str.toLowerCase();
+  // Reject generic page titles
+  if (/^(home|welcome|page|index|untitled|loading|website|official site)$/i.test(lower)) return false;
+  // Reject tagline-style openers
+  if (/^(over|best|top|find|get|the best|your |our |we |how |why |about |free |cheap |affordable |quality |trusted |reliable |professional |serving |since |established |for all |new |more than|call |contact |#1 )/i.test(lower)) return false;
+  // Reject pure numbers
+  if (/^\d[\d\s]*$/.test(str)) return false;
+  // Reject sentence-like phrases
+  if (/\b(near you|in your|we offer|we provide|years of|services for|serving the|since \d{4})\b/i.test(lower)) return false;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,61 +166,65 @@ async function searchGoogle(query) {
 // ---------------------------------------------------------------------------
 
 export async function discover(query) {
-  let rawResults = null;
+  const keyword = query.trim().toLowerCase();
 
-  // Try SerpAPI first
-  try {
-    rawResults = await searchSerpAPI(query);
-  } catch (e) {
-    console.warn('[discoverer] SerpAPI failed:', e.message);
+  if (!keyword) {
+    throw new Error('Please enter a keyword like "plumber", "lawyer", or "dentist".');
   }
 
-  // Try DuckDuckGo
-  if (!rawResults || rawResults.length === 0) {
-    try {
-      rawResults = await searchDDG(query);
-    } catch (e) {
-      console.warn('[discoverer] DDG failed:', e.message);
+  // If user entered a full domain (has a dot), treat it as a direct target
+  if (keyword.includes('.')) {
+    const domain = keyword.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+    const result = await checkDomain(domain);
+    if (!result) {
+      throw new Error(`${domain} does not appear to have a live website.`);
+    }
+    return {
+      query: keyword,
+      targets: [{
+        business_name: extractName(result.title, domain),
+        domain,
+        url: result.url,
+      }],
+      total_found: 1,
+    };
+  }
+
+  // Generate premium domain candidates
+  const candidates = generateDomainCandidates(keyword);
+
+  if (candidates.length === 0) {
+    throw new Error('Could not generate domain candidates from that keyword. Try a single word like "plumber" or "lawyer".');
+  }
+
+  // Check which domains are live (parallel, with concurrency limit)
+  const BATCH_SIZE = 8;
+  const liveResults = [];
+
+  for (let i = 0; i < candidates.length && liveResults.length < 10; i += BATCH_SIZE) {
+    const batch = candidates.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(batch.map(d => checkDomain(d)));
+
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) {
+        liveResults.push(r.value);
+      }
     }
   }
 
-  // Try Google
-  if (!rawResults || rawResults.length === 0) {
-    try {
-      rawResults = await searchGoogle(query);
-    } catch (e) {
-      console.warn('[discoverer] Google failed:', e.message);
-    }
+  if (liveResults.length === 0) {
+    throw new Error(`No live websites found for "${keyword}" domain variations. Try a different keyword.`);
   }
 
-  if (!rawResults || rawResults.length === 0) {
-    throw new Error('No search results found. Try a more specific query or enter domains directly.');
-  }
-
-  // Filter and deduplicate
-  const seen = new Set();
-  const targets = [];
-
-  for (const r of rawResults) {
-    if (shouldSkip(r.domain)) continue;
-    if (seen.has(r.domain)) continue;
-    seen.add(r.domain);
-
-    targets.push({
-      business_name: extractBusinessName(r.title, r.domain),
-      domain: r.domain,
-      url: r.url,
-    });
-
-    if (targets.length >= 5) break;
-  }
-
-  if (targets.length === 0) {
-    throw new Error('Found search results but no independent business websites. Try a different query.');
-  }
+  // Build targets — use domain-derived names, the reporter will improve them after scraping
+  const targets = liveResults.map(r => ({
+    business_name: extractName(r.title, r.domain),
+    domain: r.domain,
+    url: r.url,
+  }));
 
   return {
-    query,
+    query: keyword,
     targets,
     total_found: targets.length,
   };

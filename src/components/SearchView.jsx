@@ -3,9 +3,11 @@
 import { useState } from 'react';
 
 const EXAMPLES = [
-  'lawyers in Austin',
-  'dentists in Miami',
-  'wedding photographers NYC',
+  'plumber',
+  'lawyer',
+  'dentist',
+  'photographer',
+  'roofing',
 ];
 
 export default function SearchView({ onSearch }) {
@@ -23,7 +25,9 @@ export default function SearchView({ onSearch }) {
         <div className="mb-8">
           <div className="text-5xl mb-4">🎯</div>
           <h1 className="text-3xl font-bold text-gray-900 mb-2">The Bounty Hunter</h1>
-          <p className="text-gray-500 text-lg">Find underperforming business websites</p>
+          <p className="text-gray-500 text-lg">
+            Find premium domains with underperforming websites
+          </p>
         </div>
 
         {/* Search Form */}
@@ -32,7 +36,7 @@ export default function SearchView({ onSearch }) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Try: plumbers in Chicago"
+            placeholder="Enter a keyword or domain (e.g. plumber)"
             className="flex-1 px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 text-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent placeholder:text-gray-400"
             autoFocus
           />
@@ -41,7 +45,7 @@ export default function SearchView({ onSearch }) {
             disabled={!query.trim()}
             className="px-6 py-3 bg-gray-900 text-white font-semibold rounded-xl hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
           >
-            Hunt ▶
+            Hunt
           </button>
         </form>
 
@@ -58,6 +62,11 @@ export default function SearchView({ onSearch }) {
             </button>
           ))}
         </div>
+
+        {/* Hint */}
+        <p className="mt-6 text-xs text-gray-400 max-w-md mx-auto">
+          Enter a keyword to find premium .com domains, or paste a specific domain like <span className="font-mono">lawyer.com</span> to audit it directly.
+        </p>
       </div>
     </div>
   );

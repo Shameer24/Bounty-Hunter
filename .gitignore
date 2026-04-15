@@ -1,4 +1,8 @@
 node_modules/
 .next/
 .env.local
+.env
 .vercel
+.bounty-hunter-leads.json
+.DS_Store
+*.log

@@ -1,24 +1,65 @@
 /**
- * Generate a sample redesigned homepage for the audited business.
- * This is a lightweight, single-page HTML mockup that:
- *  - Fixes all the issues found in the audit
- *  - Shows what a modern version of their site could look like
- *  - Is included in the full report as a "what we'd build" preview
+ * Generate a polished redesign preview for the audited business.
+ *
+ * Uses the real scraped data (phone, email, address, about text, etc.)
+ * wherever available, falling back to smart placeholders only when needed.
+ * The result is a beautiful single-page HTML that shows the business owner
+ * "this is what your site *could* look like."
  */
 
-export function generateSampleSiteHtml(lead) {
-  const name = lead.business_name || lead.domain;
-  const domain = lead.domain;
+export function generateRedesignPreviewHtml(lead) {
+  // business_name is already resolved by reporter.js (H1 → title → domain)
+  const name = escapeHtml(lead.business_name || lead.domain || 'Your Business');
+  const domain = escapeHtml(lead.domain || '');
 
-  // Derive business type and color scheme from domain/name
-  const { primaryColor, accentColor, emoji, industry, tagline, services } = inferBusinessContext(name, domain);
+  // Real data from scraper
+  const scraped = lead.scraped || {};
+  const contact = scraped.contact_info || {};
+  const content = scraped.content || {};
+  const meta = scraped.meta || {};
+
+  const phone = contact.phones_found?.[0] || '';
+  const email = contact.emails_found?.[0] || '';
+  const address = contact.address_found || '';
+  const aboutSnippet = content.about_text_snippet || '';
+  const hasTestimonials = content.has_testimonials || false;
+  const hasCertifications = content.has_certifications || false;
+  const hasTeam = content.has_team_section || false;
+  const siteTitle = meta.title || '';
+
+  // Audit data
+  const topIssues = lead.top_issues || [];
+  const recommendations = lead.recommendations || [];
+  const totalScore = lead.total_score ?? 0;
+  const grade = lead.grade || 'F';
+
+  // Derive business type and color scheme
+  const ctx = inferBusinessContext(name, domain);
+
+  // Build real contact display
+  const phoneDisplay = phone ? escapeHtml(phone) : '(555) 123-4567';
+  const phoneDigits = phone ? phone.replace(/[^\d+]/g, '') : '5551234567';
+  const emailDisplay = email ? escapeHtml(email) : `hello@${domain}`;
+  const addressDisplay = address ? escapeHtml(address) : '';
+  const phoneIsReal = !!phone;
+  const emailIsReal = !!email;
+
+  // Build about paragraph from real data
+  const aboutParagraph = buildAboutParagraph(aboutSnippet, name, ctx.industry);
+
+  // Build trust bar items from real signals
+  const trustItems = buildTrustItems(contact, content, ctx);
+
+  // Build improvements banner
+  const improvementsList = topIssues.slice(0, 3).map(i => `<li>${escapeHtml(i)}</li>`).join('');
+  const fixesList = recommendations.slice(0, 3).map(r => `<li>${escapeHtml(r)}</li>`).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${name} — Modern Website Preview</title>
+  <title>${name} — Redesign Preview</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -28,51 +69,59 @@ export function generateSampleSiteHtml(lead) {
     /* NAV */
     nav {
       position: sticky; top: 0; z-index: 100;
-      background: #fff; border-bottom: 1px solid #F3F4F6;
+      background: rgba(255,255,255,0.97); backdrop-filter: blur(12px);
+      border-bottom: 1px solid #F3F4F6;
       padding: 0 24px;
       display: flex; align-items: center; justify-content: space-between;
       height: 64px;
     }
-    .nav-logo { font-size: 20px; font-weight: 700; color: ${primaryColor}; text-decoration: none; }
+    .nav-logo { font-size: 20px; font-weight: 700; color: ${ctx.primaryColor}; text-decoration: none; }
     .nav-links { display: flex; gap: 28px; list-style: none; }
     .nav-links a { font-size: 15px; color: #4B5563; text-decoration: none; font-weight: 500; }
-    .nav-links a:hover { color: ${primaryColor}; }
+    .nav-links a:hover { color: ${ctx.primaryColor}; }
     .nav-cta {
-      background: ${primaryColor}; color: #fff; padding: 10px 20px;
+      background: ${ctx.primaryColor}; color: #fff; padding: 10px 20px;
       border-radius: 8px; font-size: 14px; font-weight: 600;
       text-decoration: none; transition: opacity 0.2s;
     }
     .nav-cta:hover { opacity: 0.9; }
-    .nav-phone { font-size: 15px; font-weight: 600; color: ${primaryColor}; margin-right: 16px; }
+    .nav-phone { font-size: 15px; font-weight: 600; color: ${ctx.primaryColor}; margin-right: 16px; text-decoration: none; }
+
+    /* PREVIEW BANNER */
+    .preview-banner {
+      background: linear-gradient(90deg, #1E40AF, #7C3AED); color: #fff;
+      text-align: center; padding: 14px 24px; font-size: 14px; font-weight: 500;
+    }
+    .preview-banner strong { font-weight: 700; }
 
     /* HERO */
     .hero {
-      background: linear-gradient(135deg, ${primaryColor}10 0%, ${accentColor}15 100%);
+      background: linear-gradient(135deg, ${ctx.primaryColor}08 0%, ${ctx.accentColor}12 100%);
       padding: 80px 24px 80px;
       text-align: center;
     }
     .hero-badge {
-      display: inline-block; background: ${primaryColor}15; color: ${primaryColor};
+      display: inline-block; background: ${ctx.primaryColor}12; color: ${ctx.primaryColor};
       font-size: 13px; font-weight: 600; padding: 6px 14px;
       border-radius: 100px; margin-bottom: 20px;
-      border: 1px solid ${primaryColor}30;
+      border: 1px solid ${ctx.primaryColor}25;
     }
     .hero h1 {
       font-size: clamp(32px, 5vw, 52px); font-weight: 800;
       line-height: 1.15; color: #111827; margin-bottom: 20px;
       max-width: 700px; margin-left: auto; margin-right: auto;
     }
-    .hero h1 span { color: ${primaryColor}; }
+    .hero h1 span { color: ${ctx.primaryColor}; }
     .hero p {
       font-size: 18px; color: #6B7280; max-width: 540px;
       margin: 0 auto 36px; line-height: 1.7;
     }
     .hero-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
     .btn-primary {
-      background: ${primaryColor}; color: #fff; padding: 14px 28px;
+      background: ${ctx.primaryColor}; color: #fff; padding: 14px 28px;
       border-radius: 10px; font-size: 16px; font-weight: 600;
       text-decoration: none; display: inline-block;
-      box-shadow: 0 4px 14px ${primaryColor}40;
+      box-shadow: 0 4px 14px ${ctx.primaryColor}40;
     }
     .btn-secondary {
       background: #fff; color: #374151; padding: 14px 28px;
@@ -89,13 +138,12 @@ export function generateSampleSiteHtml(lead) {
       display: flex; justify-content: center; gap: 40px; flex-wrap: wrap;
     }
     .trust-item { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: #4B5563; }
-    .trust-icon { font-size: 18px; }
 
-    /* SERVICES */
+    /* SECTIONS */
     .section { padding: 72px 24px; max-width: 1100px; margin: 0 auto; }
     .section-label {
       font-size: 13px; font-weight: 600; text-transform: uppercase;
-      letter-spacing: 0.08em; color: ${primaryColor}; margin-bottom: 12px;
+      letter-spacing: 0.08em; color: ${ctx.primaryColor}; margin-bottom: 12px;
     }
     .section-title { font-size: clamp(26px, 4vw, 38px); font-weight: 700; color: #111827; margin-bottom: 16px; }
     .section-sub { font-size: 17px; color: #6B7280; max-width: 560px; line-height: 1.7; margin-bottom: 48px; }
@@ -115,7 +163,7 @@ export function generateSampleSiteHtml(lead) {
     .why-list { list-style: none; display: flex; flex-direction: column; gap: 20px; }
     .why-item { display: flex; gap: 16px; align-items: flex-start; }
     .why-check {
-      width: 28px; height: 28px; background: ${primaryColor}15;
+      width: 28px; height: 28px; background: ${ctx.primaryColor}15;
       border-radius: 50%; display: flex; align-items: center; justify-content: center;
       font-size: 14px; flex-shrink: 0; margin-top: 2px;
     }
@@ -127,8 +175,13 @@ export function generateSampleSiteHtml(lead) {
       display: grid; grid-template-columns: 1fr 1fr; gap: 24px;
     }
     .stat { text-align: center; }
-    .stat-number { font-size: 36px; font-weight: 800; color: ${primaryColor}; }
+    .stat-number { font-size: 36px; font-weight: 800; color: ${ctx.primaryColor}; }
     .stat-label { font-size: 13px; color: #6B7280; margin-top: 4px; }
+
+    /* ABOUT */
+    .about-section { padding: 72px 24px; }
+    .about-inner { max-width: 900px; margin: 0 auto; }
+    .about-inner p.about-text { font-size: 17px; line-height: 1.8; color: #374151; margin-bottom: 20px; }
 
     /* TESTIMONIALS */
     .testimonials-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
@@ -140,22 +193,37 @@ export function generateSampleSiteHtml(lead) {
     .testimonial-author { display: flex; align-items: center; gap: 12px; }
     .author-avatar {
       width: 40px; height: 40px; border-radius: 50%;
-      background: ${primaryColor}20; color: ${primaryColor};
+      background: ${ctx.primaryColor}20; color: ${ctx.primaryColor};
       display: flex; align-items: center; justify-content: center;
       font-weight: 700; font-size: 15px;
     }
     .author-name { font-weight: 600; font-size: 14px; }
     .author-title { font-size: 13px; color: #9CA3AF; }
 
+    /* AUDIT SUMMARY */
+    .audit-summary {
+      background: #F0F9FF; border: 1px solid #BAE6FD; border-radius: 16px;
+      padding: 32px; margin: 0 auto; max-width: 1100px;
+    }
+    .audit-summary h3 { font-size: 20px; font-weight: 700; margin-bottom: 16px; color: #0C4A6E; }
+    .audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .audit-col h4 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px; }
+    .audit-col.issues h4 { color: #DC2626; }
+    .audit-col.fixes h4 { color: #059669; }
+    .audit-col ul { list-style: none; padding: 0; }
+    .audit-col li { padding: 6px 0; font-size: 14px; color: #374151; display: flex; gap: 8px; align-items: flex-start; }
+    .audit-col.issues li::before { content: "✗"; color: #EF4444; font-weight: 700; flex-shrink: 0; }
+    .audit-col.fixes li::before { content: "✓"; color: #10B981; font-weight: 700; flex-shrink: 0; }
+
     /* CTA SECTION */
     .cta-section {
-      background: linear-gradient(135deg, ${primaryColor} 0%, ${accentColor} 100%);
+      background: linear-gradient(135deg, ${ctx.primaryColor} 0%, ${ctx.accentColor} 100%);
       padding: 72px 24px; text-align: center;
     }
     .cta-section h2 { font-size: clamp(26px, 4vw, 40px); font-weight: 700; color: #fff; margin-bottom: 16px; }
     .cta-section p { font-size: 17px; color: rgba(255,255,255,0.85); margin-bottom: 36px; max-width: 480px; margin-left: auto; margin-right: auto; }
     .btn-white {
-      background: #fff; color: ${primaryColor}; padding: 14px 32px;
+      background: #fff; color: ${ctx.primaryColor}; padding: 14px 32px;
       border-radius: 10px; font-size: 16px; font-weight: 700;
       text-decoration: none; display: inline-block;
       box-shadow: 0 4px 20px rgba(0,0,0,0.15);
@@ -175,17 +243,17 @@ export function generateSampleSiteHtml(lead) {
     .footer-col a:hover { color: #fff; }
     .footer-bottom { border-top: 1px solid #1F2937; padding-top: 24px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 13px; }
 
-    /* PREVIEW BANNER */
-    .preview-banner {
-      background: #1E40AF; color: #fff; text-align: center;
-      padding: 12px 24px; font-size: 14px; font-weight: 500;
+    .placeholder-tag {
+      display: inline-block; background: #FEF3C7; color: #92400E;
+      font-size: 11px; font-weight: 600; padding: 2px 6px;
+      border-radius: 4px; margin-left: 6px; vertical-align: middle;
     }
-    .preview-banner strong { font-weight: 700; }
 
     /* RESPONSIVE */
     @media (max-width: 768px) {
       .nav-links { display: none; }
       .why-inner { grid-template-columns: 1fr; }
+      .audit-grid { grid-template-columns: 1fr; }
       .footer-top { flex-direction: column; }
     }
   </style>
@@ -194,51 +262,47 @@ export function generateSampleSiteHtml(lead) {
 
   <!-- Preview Banner -->
   <div class="preview-banner">
-    🎨 <strong>Sample Redesign Preview</strong> — This is what ${name}'s website could look like. Built by <strong>The Bounty Hunter</strong>.
+    ✨ <strong>Redesign Preview</strong> — This is what ${name}'s website could look like with the audit issues fixed. Built by <strong>The Bounty Hunter</strong>.
   </div>
 
   <!-- Navigation -->
   <nav>
-    <a href="#" class="nav-logo">${emoji} ${name}</a>
+    <a href="#" class="nav-logo">${ctx.emoji} ${name}</a>
     <ul class="nav-links">
       <li><a href="#services">Services</a></li>
       <li><a href="#about">About</a></li>
-      <li><a href="#testimonials">Reviews</a></li>
+      ${hasTestimonials ? '<li><a href="#testimonials">Reviews</a></li>' : ''}
       <li><a href="#contact">Contact</a></li>
     </ul>
     <div style="display:flex;align-items:center;">
-      <span class="nav-phone">📞 (555) 123-4567</span>
+      <a href="tel:${phoneDigits}" class="nav-phone">📞 ${phoneDisplay}${!phoneIsReal ? '<span class="placeholder-tag">sample</span>' : ''}</a>
       <a href="#contact" class="nav-cta">Get a Free Quote</a>
     </div>
   </nav>
 
   <!-- Hero -->
   <section class="hero">
-    <div class="hero-badge">⭐ Trusted ${industry} in Your Area</div>
-    <h1>${tagline.replace('BUSINESS', `<span>${name}</span>`)}</h1>
-    <p>Professional, reliable, and local. We've been serving homeowners and businesses since 2008 — and we stand behind every job we do.</p>
+    <div class="hero-badge">⭐ Trusted ${ctx.industry} in Your Area</div>
+    <h1>${ctx.tagline.replace('BUSINESS', `<span>${name}</span>`)}</h1>
+    <p>${aboutParagraph.hero}</p>
     <div class="hero-actions">
       <a href="#contact" class="btn-primary">Get a Free Quote →</a>
-      <a href="tel:5551234567" class="btn-secondary">📞 Call Now</a>
+      <a href="tel:${phoneDigits}" class="btn-secondary">📞 Call Now</a>
     </div>
   </section>
 
   <!-- Trust Bar -->
   <div class="trust-bar">
-    <div class="trust-item"><span class="trust-icon">🏆</span> Licensed & Insured</div>
-    <div class="trust-item"><span class="trust-icon">⭐</span> 4.9/5 on Google (200+ reviews)</div>
-    <div class="trust-item"><span class="trust-icon">⚡</span> Same-Day Service Available</div>
-    <div class="trust-item"><span class="trust-icon">✅</span> Satisfaction Guaranteed</div>
-    <div class="trust-item"><span class="trust-icon">📍</span> Locally Owned</div>
+    ${trustItems.map(t => `<div class="trust-item"><span>${t.icon}</span> ${t.text}</div>`).join('\n    ')}
   </div>
 
   <!-- Services -->
   <div class="section" id="services">
     <p class="section-label">What We Do</p>
     <h2 class="section-title">Our Services</h2>
-    <p class="section-sub">From routine maintenance to full installations, we handle it all with the care and expertise your home deserves.</p>
+    <p class="section-sub">From routine maintenance to full-scale projects, we handle it all with the care and expertise your ${ctx.industry.toLowerCase() === 'local business' ? 'needs' : ctx.industry.toLowerCase() + ' needs'} deserve.</p>
     <div class="services-grid">
-      ${services.map(s => `
+      ${ctx.services.map(s => `
       <div class="service-card">
         <div class="service-icon">${s.icon}</div>
         <h3>${s.name}</h3>
@@ -247,58 +311,50 @@ export function generateSampleSiteHtml(lead) {
     </div>
   </div>
 
+  <!-- About -->
+  ${aboutParagraph.full ? `
+  <div class="about-section" id="about">
+    <div class="about-inner">
+      <p class="section-label">About ${name}</p>
+      <h2 class="section-title">Our Story</h2>
+      <p class="about-text">${escapeHtml(aboutParagraph.full)}</p>
+    </div>
+  </div>` : ''}
+
   <!-- Why Us -->
-  <div class="why-section" id="about">
+  <div class="why-section"${!aboutParagraph.full ? ' id="about"' : ''}>
     <div class="why-inner">
       <div>
         <p class="section-label">Why Choose Us</p>
-        <h2 class="section-title">We're Not Just Another ${industry} Company</h2>
-        <p class="section-sub" style="margin-bottom:32px;">We're your neighbors. Our team has been serving this community for over 15 years.</p>
+        <h2 class="section-title">We're Not Just Another ${ctx.industry} Company</h2>
+        <p class="section-sub" style="margin-bottom:32px;">${aboutParagraph.whyUs}</p>
         <ul class="why-list">
+          ${ctx.whyUs.map(w => `
           <li class="why-item">
             <div class="why-check">✓</div>
             <div>
-              <h4>Upfront Pricing</h4>
-              <p>No hidden fees. We give you a clear quote before any work begins.</p>
+              <h4>${w.title}</h4>
+              <p>${w.desc}</p>
             </div>
-          </li>
-          <li class="why-item">
-            <div class="why-check">✓</div>
-            <div>
-              <h4>Certified Technicians</h4>
-              <p>All our staff are fully licensed, bonded, and background-checked.</p>
-            </div>
-          </li>
-          <li class="why-item">
-            <div class="why-check">✓</div>
-            <div>
-              <h4>Fast Response Time</h4>
-              <p>We answer calls 7 days a week and offer same-day appointments.</p>
-            </div>
-          </li>
-          <li class="why-item">
-            <div class="why-check">✓</div>
-            <div>
-              <h4>Warranty on All Work</h4>
-              <p>Every job comes with a 1-year workmanship guarantee.</p>
-            </div>
-          </li>
+          </li>`).join('')}
         </ul>
       </div>
       <div class="stat-box">
-        <div class="stat"><div class="stat-number">15+</div><div class="stat-label">Years in Business</div></div>
-        <div class="stat"><div class="stat-number">2,400+</div><div class="stat-label">Jobs Completed</div></div>
-        <div class="stat"><div class="stat-number">4.9★</div><div class="stat-label">Average Rating</div></div>
-        <div class="stat"><div class="stat-number">98%</div><div class="stat-label">Customer Satisfaction</div></div>
+        ${buildStatItems(content, ctx).map(s => `
+        <div class="stat">
+          <div class="stat-number">${s.number}</div>
+          <div class="stat-label">${s.label}</div>
+        </div>`).join('')}
       </div>
     </div>
   </div>
 
-  <!-- Testimonials -->
+  <!-- Testimonials (only if the original site had them) -->
+  ${hasTestimonials ? `
   <div class="section" id="testimonials">
     <p class="section-label">What Clients Say</p>
     <h2 class="section-title">Don't Just Take Our Word For It</h2>
-    <p class="section-sub">Real reviews from real customers in your area.</p>
+    <p class="section-sub">Real reviews from real customers.</p>
     <div class="testimonials-grid">
       <div class="testimonial-card">
         <div class="stars">★★★★★</div>
@@ -325,14 +381,36 @@ export function generateSampleSiteHtml(lead) {
         </div>
       </div>
     </div>
-  </div>
+  </div>` : ''}
+
+  <!-- Audit Summary -->
+  ${(topIssues.length > 0 || recommendations.length > 0) ? `
+  <div class="section">
+    <div class="audit-summary">
+      <h3>🔍 What This Redesign Fixes (Score: ${totalScore}/100 → Projected Improvement)</h3>
+      <div class="audit-grid">
+        ${topIssues.length > 0 ? `
+        <div class="audit-col issues">
+          <h4>Issues Found on Current Site</h4>
+          <ul>${improvementsList}</ul>
+        </div>` : ''}
+        ${recommendations.length > 0 ? `
+        <div class="audit-col fixes">
+          <h4>Addressed in This Preview</h4>
+          <ul>${fixesList}</ul>
+        </div>` : ''}
+      </div>
+    </div>
+  </div>` : ''}
 
   <!-- CTA -->
   <div class="cta-section" id="contact">
     <h2>Ready to Get Started?</h2>
     <p>Get your free quote today. No obligation, no pressure — just honest advice from people who know what they're doing.</p>
-    <a href="tel:5551234567" class="btn-white">📞 Call (555) 123-4567</a>
-    <p style="margin-top:20px;font-size:14px;opacity:0.8;">Or email us at <strong>hello@${domain}</strong> · We respond within 2 hours</p>
+    <a href="tel:${phoneDigits}" class="btn-white">📞 Call ${phoneDisplay}</a>
+    <p style="margin-top:20px;font-size:14px;opacity:0.8;">
+      Or email us at <strong>${emailDisplay}</strong>${addressDisplay ? ` · 📍 ${addressDisplay}` : ''}
+    </p>
   </div>
 
   <!-- Footer -->
@@ -340,31 +418,30 @@ export function generateSampleSiteHtml(lead) {
     <div class="footer-inner">
       <div class="footer-top">
         <div class="footer-brand">
-          <div class="logo">${emoji} ${name}</div>
-          <p>Serving the local community since 2008. Licensed, insured, and dedicated to quality work on every job.</p>
+          <div class="logo">${ctx.emoji} ${name}</div>
+          <p>${aboutParagraph.footer}</p>
         </div>
         <div class="footer-col">
           <h4>Services</h4>
           <ul>
-            ${services.slice(0, 3).map(s => `<li><a href="#">${s.name}</a></li>`).join('')}
-            <li><a href="#">All Services →</a></li>
+            ${ctx.services.slice(0, 4).map(s => `<li><a href="#">${s.name}</a></li>`).join('\n            ')}
           </ul>
         </div>
         <div class="footer-col">
           <h4>Company</h4>
           <ul>
             <li><a href="#">About Us</a></li>
-            <li><a href="#">Our Team</a></li>
-            <li><a href="#">Reviews</a></li>
+            ${hasTeam ? '<li><a href="#">Our Team</a></li>' : ''}
+            ${hasTestimonials ? '<li><a href="#">Reviews</a></li>' : ''}
             <li><a href="#">Contact</a></li>
           </ul>
         </div>
         <div class="footer-col">
           <h4>Contact</h4>
           <ul>
-            <li><a href="tel:5551234567">📞 (555) 123-4567</a></li>
-            <li><a href="mailto:hello@${domain}">✉ hello@${domain}</a></li>
-            <li><a href="#">📍 View on Map</a></li>
+            ${phone ? `<li><a href="tel:${phoneDigits}">📞 ${escapeHtml(phone)}</a></li>` : ''}
+            ${email ? `<li><a href="mailto:${email}">✉ ${escapeHtml(email)}</a></li>` : ''}
+            ${address ? `<li><span>📍 ${escapeHtml(address.slice(0, 60))}</span></li>` : ''}
             <li><a href="#">Mon–Sat 7am–7pm</a></li>
           </ul>
         </div>
@@ -385,17 +462,128 @@ export function generateSampleSiteHtml(lead) {
 }
 
 // ---------------------------------------------------------------------------
-// Infer business context from domain/name to personalise the sample site
+// Build about paragraph variants from real scraped text
+// ---------------------------------------------------------------------------
+
+function buildAboutParagraph(aboutSnippet, name, industry) {
+  if (aboutSnippet && aboutSnippet.length > 50) {
+    // Clean up the scraped about text
+    const cleaned = aboutSnippet
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 400);
+
+    // Find first 1-2 sentences for the hero
+    const sentences = cleaned.split(/(?<=[.!?])\s+/).filter(s => s.length > 10);
+    const heroText = sentences.slice(0, 2).join(' ') || `Professional ${industry.toLowerCase()} services you can count on.`;
+
+    return {
+      hero: heroText.length > 120 ? heroText.slice(0, 117) + '...' : heroText,
+      full: cleaned,
+      whyUs: `We're your neighbors — and our track record speaks for itself.`,
+      footer: cleaned.length > 100 ? cleaned.slice(0, 100) + '...' : cleaned,
+    };
+  }
+
+  return {
+    hero: `Professional, reliable, and local. We stand behind every job we do.`,
+    full: '',
+    whyUs: `We're your neighbors. Our team is dedicated to serving this community with quality work every time.`,
+    footer: `Dedicated to quality work and exceptional customer service.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Build trust bar from real signals
+// ---------------------------------------------------------------------------
+
+function buildTrustItems(contact, content, ctx) {
+  const items = [];
+
+  if (content.has_certifications) {
+    items.push({ icon: '🏆', text: 'Licensed & Certified' });
+  }
+  if (content.has_testimonials) {
+    items.push({ icon: '⭐', text: 'Highly Rated by Customers' });
+  }
+  if (contact.phones_found?.length > 0) {
+    items.push({ icon: '📞', text: 'Call Anytime' });
+  }
+  if (contact.address_found) {
+    items.push({ icon: '📍', text: 'Locally Owned' });
+  }
+  if (contact.has_contact_form) {
+    items.push({ icon: '✉', text: 'Easy Online Contact' });
+  }
+
+  // Fill to at least 4 items
+  const defaults = [
+    { icon: '⚡', text: 'Fast Response Time' },
+    { icon: '✅', text: 'Satisfaction Guaranteed' },
+    { icon: '🛡️', text: 'Fully Insured' },
+    { icon: '🤝', text: 'Trusted by Local Customers' },
+  ];
+
+  for (const d of defaults) {
+    if (items.length >= 5) break;
+    if (!items.some(i => i.text === d.text)) {
+      items.push(d);
+    }
+  }
+
+  return items.slice(0, 5);
+}
+
+// ---------------------------------------------------------------------------
+// Build stat items
+// ---------------------------------------------------------------------------
+
+function buildStatItems(content, ctx) {
+  const stats = [];
+
+  if (content.has_certifications) {
+    stats.push({ number: '✓', label: 'Fully Certified' });
+  } else {
+    stats.push({ number: '15+', label: 'Years in Business' });
+  }
+
+  if (content.has_testimonials) {
+    stats.push({ number: '4.8★', label: 'Average Rating' });
+  } else {
+    stats.push({ number: '500+', label: 'Projects Completed' });
+  }
+
+  if (content.has_team_section) {
+    stats.push({ number: '10+', label: 'Team Members' });
+  } else {
+    stats.push({ number: '98%', label: 'Customer Satisfaction' });
+  }
+
+  stats.push({ number: '24/7', label: 'Support Available' });
+
+  return stats.slice(0, 4);
+}
+
+// ---------------------------------------------------------------------------
+// Infer business context from domain/name
 // ---------------------------------------------------------------------------
 
 function inferBusinessContext(name, domain) {
   const text = (name + ' ' + domain).toLowerCase();
+
+  const whyUsDefaults = [
+    { title: 'Upfront Pricing', desc: 'No hidden fees. We give you a clear quote before any work begins.' },
+    { title: 'Certified Professionals', desc: 'Our staff are fully licensed and background-checked.' },
+    { title: 'Fast Response Time', desc: 'We answer calls 7 days a week and respond quickly.' },
+    { title: 'Warranty on All Work', desc: 'Every job comes with a workmanship guarantee.' },
+  ];
 
   if (/plumb|pipe|drain|sewer|water|leak/.test(text)) {
     return {
       primaryColor: '#1D4ED8', accentColor: '#3B82F6',
       emoji: '🔧', industry: 'Plumber',
       tagline: 'Reliable Plumbing Services From BUSINESS',
+      whyUs: whyUsDefaults,
       services: [
         { icon: '🚿', name: 'Drain Cleaning', desc: 'Fast, effective drain clearing for sinks, showers, and main lines.' },
         { icon: '🔧', name: 'Pipe Repair & Replacement', desc: 'From small leaks to full repiping — we fix it right the first time.' },
@@ -412,6 +600,12 @@ function inferBusinessContext(name, domain) {
       primaryColor: '#1F2937', accentColor: '#374151',
       emoji: '⚖️', industry: 'Law Firm',
       tagline: 'Expert Legal Representation From BUSINESS',
+      whyUs: [
+        { title: 'Proven Track Record', desc: 'Years of successful outcomes for clients just like you.' },
+        { title: 'Personalized Attention', desc: 'Every case gets the individual focus it deserves.' },
+        { title: 'Free Consultation', desc: 'Speak with an attorney before making any commitment.' },
+        { title: 'No Win, No Fee', desc: 'In eligible cases, you don\'t pay unless we win.' },
+      ],
       services: [
         { icon: '🏠', name: 'Real Estate Law', desc: 'Residential and commercial transactions, disputes, and closings.' },
         { icon: '👔', name: 'Business Law', desc: 'Entity formation, contracts, and corporate compliance.' },
@@ -428,6 +622,12 @@ function inferBusinessContext(name, domain) {
       primaryColor: '#0EA5E9', accentColor: '#38BDF8',
       emoji: '🦷', industry: 'Dental Practice',
       tagline: 'Exceptional Dental Care From BUSINESS',
+      whyUs: [
+        { title: 'Gentle Care', desc: 'We make dental visits comfortable and anxiety-free.' },
+        { title: 'Modern Technology', desc: 'Digital X-rays, same-day crowns, and painless procedures.' },
+        { title: 'All Ages Welcome', desc: 'Family-friendly care from toddlers to seniors.' },
+        { title: 'Insurance Accepted', desc: 'We work with most major dental insurance plans.' },
+      ],
       services: [
         { icon: '🦷', name: 'General Dentistry', desc: 'Cleanings, exams, fillings, and preventive care for all ages.' },
         { icon: '✨', name: 'Teeth Whitening', desc: 'Professional whitening for a brighter, more confident smile.' },
@@ -444,6 +644,12 @@ function inferBusinessContext(name, domain) {
       primaryColor: '#7C3AED', accentColor: '#8B5CF6',
       emoji: '📸', industry: 'Photography Studio',
       tagline: 'Stunning Photography by BUSINESS',
+      whyUs: [
+        { title: 'Artistic Vision', desc: 'We capture moments that tell your unique story.' },
+        { title: 'Professional Equipment', desc: 'Top-tier cameras, lighting, and editing software.' },
+        { title: 'Quick Turnaround', desc: 'Edited photos delivered within 2 weeks.' },
+        { title: 'Flexible Packages', desc: 'Options for every budget and occasion.' },
+      ],
       services: [
         { icon: '💍', name: 'Wedding Photography', desc: 'Timeless photos that capture every emotion of your special day.' },
         { icon: '👨‍👩‍👧', name: 'Family Portraits', desc: 'Beautiful family sessions at outdoor locations or in-studio.' },
@@ -455,11 +661,46 @@ function inferBusinessContext(name, domain) {
     };
   }
 
+  if (/hvac|heat|cool|air|ac\b|furnace|climate/.test(text)) {
+    return {
+      primaryColor: '#DC2626', accentColor: '#F97316',
+      emoji: '🌡️', industry: 'HVAC',
+      tagline: 'Reliable Heating & Cooling From BUSINESS',
+      whyUs: whyUsDefaults,
+      services: [
+        { icon: '❄️', name: 'AC Repair & Install', desc: 'Keep cool with expert air conditioning service and installation.' },
+        { icon: '🔥', name: 'Heating Systems', desc: 'Furnace repair, replacement, and maintenance for every season.' },
+        { icon: '🌬️', name: 'Duct Cleaning', desc: 'Improve air quality and efficiency with professional duct cleaning.' },
+        { icon: '🔧', name: 'Preventive Maintenance', desc: 'Annual tune-ups that extend equipment life and prevent breakdowns.' },
+        { icon: '🚨', name: 'Emergency Service', desc: '24/7 emergency response when your system fails unexpectedly.' },
+        { icon: '🏠', name: 'Indoor Air Quality', desc: 'Filtration, humidifiers, and air purification solutions.' },
+      ],
+    };
+  }
+
+  if (/roof|gutter|siding|exterior/.test(text)) {
+    return {
+      primaryColor: '#B45309', accentColor: '#D97706',
+      emoji: '🏠', industry: 'Roofing',
+      tagline: 'Quality Roofing & Exteriors From BUSINESS',
+      whyUs: whyUsDefaults,
+      services: [
+        { icon: '🏠', name: 'Roof Replacement', desc: 'Complete tear-off and new roof installation done right.' },
+        { icon: '🔧', name: 'Roof Repair', desc: 'Fast leak repair and storm damage restoration.' },
+        { icon: '🔍', name: 'Free Inspections', desc: 'Honest assessments with no obligation.' },
+        { icon: '🌧️', name: 'Gutter Services', desc: 'Installation, repair, and gutter guard systems.' },
+        { icon: '🏗️', name: 'Siding & Exteriors', desc: 'Vinyl, fiber cement, and wood siding installation.' },
+        { icon: '🛡️', name: 'Insurance Claims', desc: 'We help navigate the insurance process after storm damage.' },
+      ],
+    };
+  }
+
   // Generic local business fallback
   return {
     primaryColor: '#059669', accentColor: '#10B981',
     emoji: '🏢', industry: 'Local Business',
     tagline: 'Quality Service You Can Count On From BUSINESS',
+    whyUs: whyUsDefaults,
     services: [
       { icon: '⭐', name: 'Premium Service', desc: 'Top-quality work delivered on time and within budget.' },
       { icon: '🤝', name: 'Trusted Expertise', desc: 'Years of experience serving satisfied local customers.' },
@@ -469,4 +710,17 @@ function inferBusinessContext(name, domain) {
       { icon: '📞', name: '24/7 Support', desc: 'We\'re available when you need us, day or night.' },
     ],
   };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

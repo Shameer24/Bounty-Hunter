@@ -1,28 +1,25 @@
 /**
  * Skill 1 — Domain Resolver
  *
- * HEAD request with 5 s timeout. Classifies each domain as:
- *  live | redirect | parked | down
+ * GET request with browser fallback. Classifies each domain as:
+ *  live | redirect | parked | blocked | down
  */
 
-const PARKED_INDICATORS = [
-  'parked', 'for sale', 'buy this domain', 'domain for sale',
-  'this domain is for sale', 'godaddy', 'hugedomains', 'sedo',
-  'afternic', 'dan.com', 'undeveloped', 'bodis', 'above.com',
-  'parkingcrew', 'domainlore',
-];
+import { fetchWithBrowser } from './browserFetch.js';
 
 /**
  * Resolve a single domain.
- * @param {string} domain  e.g. "chicagoproplumbing.com"
+ * @param {string} domain
  * @returns {Promise<{domain, status, resolved_url, redirect}>}
  */
 export async function resolve(domain) {
   const httpsUrl = domain.startsWith('http') ? domain : `https://${domain}`;
   const httpUrl = `http://${domain.replace(/^https?:\/\//, '')}`;
 
-  // Try HTTPS first, then HTTP — be generous with what counts as 'live'
   for (const url of [httpsUrl, httpUrl]) {
+    // ------------------------------------------------------------------
+    // First attempt: plain fetch
+    // ------------------------------------------------------------------
     try {
       const res = await fetch(url, {
         method: 'GET',
@@ -37,24 +34,50 @@ export async function resolve(domain) {
 
       const finalUrl = res.url || url;
       const redirected = finalUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, '');
-
-      // Parked check only on small pages and only on clear indicators
-      let parked = false;
       let bodyText = '';
+
       try {
         bodyText = (await res.clone().text()).toLowerCase();
-        if (bodyText.length < 15_000) {
-          const strongParkedIndicators = ['for sale', 'buy this domain', 'domain for sale', 'this domain is for sale', 'parkingcrew', 'bodis.com', 'sedoparking'];
-          parked = strongParkedIndicators.some(p => bodyText.includes(p));
-        }
-      } catch { /* ignore */ }
+      } catch {}
+
+      const parked =
+        bodyText.length < 15000 &&
+        [
+          'for sale',
+          'buy this domain',
+          'domain for sale',
+          'this domain is for sale',
+          'parkingcrew',
+          'bodis.com',
+          'sedoparking',
+        ].some((p) => bodyText.includes(p));
 
       if (parked) {
-        return { domain, status: 'parked', resolved_url: finalUrl, redirect: redirected, body_preview: bodyText.slice(0, 500) };
+        return {
+          domain,
+          status: 'parked',
+          resolved_url: finalUrl,
+          redirect: redirected,
+          body_preview: bodyText.slice(0, 500),
+        };
       }
 
-      // Accept anything that loaded — even 4xx/5xx pages exist and can be audited
+      // If it loaded, even with 4xx but real HTML, accept it
       if (res.status < 500 || bodyText.length > 500) {
+        // Special-case protected/blocked pages
+        if (res.status === 401 || res.status === 403) {
+          const blockedLike = looksBlocked(bodyText);
+          if (blockedLike) {
+            return {
+              domain,
+              status: 'blocked',
+              resolved_url: finalUrl,
+              redirect: redirected,
+              ssl: url.startsWith('https'),
+            };
+          }
+        }
+
         return {
           domain,
           status: redirected ? 'redirect' : 'live',
@@ -63,11 +86,81 @@ export async function resolve(domain) {
           ssl: url.startsWith('https'),
         };
       }
-    } catch (err) {
-      // SSL errors, cert issues etc — try next URL
-      continue;
+    } catch {
+      // continue to browser fallback
+    }
+
+    // ------------------------------------------------------------------
+    // Second attempt: browser fallback
+    // ------------------------------------------------------------------
+    const browserResult = await fetchWithBrowser(url, { timeout: 15_000 });
+
+    if (browserResult.ok && browserResult.html) {
+      const finalUrl = browserResult.url || url;
+      const redirected = finalUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, '');
+      const bodyText = browserResult.html.toLowerCase();
+
+      const parked =
+        bodyText.length < 15000 &&
+        [
+          'for sale',
+          'buy this domain',
+          'domain for sale',
+          'this domain is for sale',
+          'parkingcrew',
+          'bodis.com',
+          'sedoparking',
+        ].some((p) => bodyText.includes(p));
+
+      if (parked) {
+        return {
+          domain,
+          status: 'parked',
+          resolved_url: finalUrl,
+          redirect: redirected,
+          body_preview: bodyText.slice(0, 500),
+          used_browser: true,
+        };
+      }
+
+      if (browserResult.blocked) {
+        return {
+          domain,
+          status: 'blocked',
+          resolved_url: finalUrl,
+          redirect: redirected,
+          ssl: url.startsWith('https'),
+          used_browser: true,
+        };
+      }
+
+      return {
+        domain,
+        status: redirected ? 'redirect' : 'live',
+        resolved_url: finalUrl,
+        redirect: redirected,
+        ssl: url.startsWith('https'),
+        used_browser: true,
+      };
     }
   }
 
   return { domain, status: 'down', resolved_url: null, redirect: false };
+}
+
+function looksBlocked(text = '') {
+  return [
+    'access denied',
+    'forbidden',
+    'attention required',
+    'verify you are human',
+    'cf-challenge',
+    'cloudflare',
+    'captcha',
+    'bot verification',
+    'request blocked',
+    'temporarily blocked',
+    'akamai',
+    'imperva',
+  ].some((x) => text.includes(x));
 }
