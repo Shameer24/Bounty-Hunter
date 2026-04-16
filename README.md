@@ -6,8 +6,6 @@ Enter a keyword like `plumber` — the system generates premium domain variation
 
 You can also paste a domain directly like `lawyer.com` to audit a single site.
 
-**Live demo:** [https://bounty-hunter-shameer.vercel.app](https://bounty-hunter-shameer.vercel.app)
-
 ---
 
 ## Why This Project
@@ -20,23 +18,78 @@ This isn't a chatbot or a generic CRUD app. It's a production-ready automated pi
 
 ---
 
-## Architecture
+## The 8-Step Pipeline
+
+Each audit runs through 8 discrete skills in sequence, with parallelism where possible:
 
 ```
-POST /api/audit { query }
-  → Discoverer   — generates premium domain candidates from keyword
-  → Resolver     — classifies each as live | redirect | parked | blocked | down
-  → For live/redirect domains (in parallel):
-      Scraper    — fetches homepage + sub-pages, extracts structured data
-      Analyzer   — scores visual design (Claude Vision primary, heuristics fallback)
-  → Scorer       — applies 4-pillar rubric (Identity, Contact, Links, Design)
-  → Reporter     — structures audit data, resolves business name
-  → Drafter      — generates personalized outreach email (Claude Haiku primary, template fallback)
-  → Store        — persists lead for shareable report/preview links
-  → Stream progress events back to UI via NDJSON
+Keyword / Domain
+      │
+      ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 0 — Discoverer                                       │
+│  Generates premium domain variants from keyword             │
+│  e.g. "plumber" → plumber.com, plumbing.com, theplumber.com │
+│  Checks each for a live HTTP response (batched, parallel)   │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  live domains only
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 1 — Resolver                                         │
+│  Classifies each domain:                                    │
+│  live | redirect | parked | blocked | down                  │
+│  Parked/down → grade F immediately (best leads)             │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  live / redirect only
+                    ┌──────┴──────┐
+                    │             │  (parallel per domain)
+                    ▼             ▼
+        ┌───────────────┐ ┌───────────────────────────────┐
+        │  Skill 2      │ │  Skill 3                      │
+        │  Scraper      │ │  Analyzer                     │
+        │  Fetches      │ │  Visual design scoring        │
+        │  homepage +   │ │  Primary: Claude Haiku Vision │
+        │  sub-pages,   │ │  (real screenshot → model)    │
+        │  extracts     │ │  Fallback: HTML/CSS heuristics│
+        │  structured   │ └───────────────────────────────┘
+        │  data         │
+        └───────┬───────┘
+                │
+                └──────────────┐
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 4 — Scorer                                           │
+│  4-pillar rubric: Identity · Contact · Links · Design       │
+│  25 pts each → total 0–100, grade A–F                       │
+└──────────────────────────┬──────────────────────────────────┘
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 5 — Reporter                                         │
+│  Structures audit data into a clean JSON report             │
+│  Resolves best available business name                      │
+│  Extracts top issues + recommendations                      │
+└──────────────────────────┬──────────────────────────────────┘
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 6 — Drafter                                          │
+│  Primary: Claude Haiku — personalized cold email            │
+│  Fallback: template-based draft                             │
+│  Both paths: specific findings, soft CTA, placeholders      │
+└──────────────────────────┬──────────────────────────────────┘
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Skill 7 — Store                                            │
+│  Persists lead to file store (JSON / /tmp in production)    │
+│  Powers shareable /api/view/report and /api/view/preview    │
+└──────────────────────────┬──────────────────────────────────┘
+                           ▼
+              Structured lead returned
+              (domain, grade, score, top issues,
+               email draft, report URL, preview URL,
+               contact info)
 ```
 
-The pipeline is composed of 8 discrete skills that each do one thing well. They run in parallel where possible (`Promise.allSettled` for domain checks and scrape/analyze pairs) and stream real-time progress to the frontend.
+Progress streams back to the UI in real-time via NDJSON. Skills 2 and 3 run in parallel per domain. Domains run in parallel via `Promise.allSettled`.
 
 ---
 
@@ -50,21 +103,7 @@ The pipeline is composed of 8 discrete skills that each do one thing well. They 
 | Email drafting | **Claude Haiku** | Bounded, structured writing task. All the data is in hand — just needs fluent prose. Fast and cheap; Sonnet would be overkill. Falls back to a template-based draft. |
 | Daily orchestration | **OpenClaw (Claude)** | Complex multi-step reasoning: read JSON results, decide what to draft, act on Gmail, compose a Slack summary. This is where the reasoning budget goes. |
 
-This is the core Model Jockey principle: don't use an expensive model for a task a cheap one handles equally well. Vision scoring and email drafting cap at Haiku. The orchestration layer is where reasoning matters.
-
----
-
-## Design Decisions
-
-**Why code-driven domain generation instead of search APIs?** Premium domain hunting is about the domain name itself, not what Google returns. Generating `plumber.com`, `plumbing.com`, `theplumber.com` from the keyword "plumber" is deterministic, free, and targets exactly the right leads — a valuable domain with a weak website.
-
-**Why Playwright as a fallback, not the primary scraper?** Most sites respond fine to a standard `fetch`. Launching a headless browser for every request is slow and resource-heavy. Playwright is reserved for sites that block automated access — giving full coverage without the cost. Same cost-aware routing as choosing which AI model to call.
-
-**Why graceful fallbacks on every AI step?** The pipeline works at any budget. With an `ANTHROPIC_API_KEY`, you get Claude Vision design scoring and Claude Haiku email drafts. Without it, HTML/CSS heuristics and template emails kick in automatically. Every AI step produces real, usable output either way.
-
-**Why file-backed storage?** For a demo, a JSON file is simpler than spinning up a database. The `store.js` module exposes `storeLead` / `getLead` / `getAllLeads` — swapping to Redis or Postgres is a drop-in replacement without touching any other code.
-
-**Why NDJSON streaming instead of WebSockets?** Standard HTTP streaming (`ReadableStream`) works everywhere — no WebSocket server, no connection management, Vercel-compatible out of the box. Each line is a self-contained JSON event the client parses incrementally.
+This is the core Model Jockey principle: don't use an expensive model for a task a cheap one handles equally well. Every AI step has a fallback — the pipeline produces real, usable output at any budget level.
 
 ---
 
@@ -81,7 +120,7 @@ Each site is scored out of **100** across 4 pillars of **25 points** each.
 
 **Grades:** A (85+) · B (70–84) · C (55–69) · D (40–54) · F (below 40)
 
-**Special cases:** Parked and down domains get grade F (score 0) — the highest-opportunity leads. Blocked domains get a partial score with a "manual review needed" flag.
+Parked and down domains get grade F (score 0) — the highest-opportunity leads. Blocked domains get a partial score with a manual review flag.
 
 ---
 
@@ -95,14 +134,14 @@ Interactive UI endpoint. Streams NDJSON events.
 Events: `status` · `targets` · `progress` · `complete` · `error`
 
 ### `GET /api/cron` · `POST /api/cron`
-Automation endpoint for OpenClaw or any scheduler. Returns a JSON summary with leads sorted worst-first, including email drafts, shareable report/preview URLs, and extracted contact info.
+Automation endpoint for OpenClaw. Returns JSON with leads sorted worst-first — email drafts, report/preview URLs, contact info.
 
 | Param | Description |
 |---|---|
 | `secret` | Auth token (compared against `CRON_SECRET` env var) |
-| `keyword` | Specific keyword or domain to audit (optional) |
+| `keyword` | Specific keyword or domain (optional) |
 | `count` | Number of random keywords if no keyword given (default 1, max 5) |
-| `demo` | Set `true` for public access — used by the landing page demo button |
+| `demo` | `true` for public access — used by the landing page demo button |
 
 ### `GET /api/view/report?domain=...`
 Self-contained HTML audit report for a stored lead.
@@ -121,7 +160,6 @@ src/app/
   api/view/report/route.js      shareable HTML audit report
   api/view/preview/route.js     shareable HTML redesign preview
   page.js                       dashboard shell
-  layout.js                     root layout + metadata
 
 src/components/
   SearchView.jsx                keyword input + mode tabs (Manual / Automated)
@@ -133,9 +171,9 @@ src/components/
 
 src/lib/
   pipeline.js                   orchestrator — wires all 8 skills together
-  store.js                      file-backed lead persistence (/tmp in production)
+  store.js                      file-backed lead persistence
   keywords.js                   random keyword pool (250+ words)
-  reportHtml.js                 self-contained audit report HTML generator
+  reportHtml.js                 audit report HTML generator
   sampleSiteHtml.js             redesign preview HTML generator
   skills/
     discoverer.js               Skill 0 — domain generation + live checks
@@ -147,6 +185,8 @@ src/lib/
     scorer.js                   Skill 4 — 4-pillar rubric scoring
     reporter.js                 Skill 5 — report structuring + name resolution
     drafter.js                  Skill 6 — Claude Haiku email drafting (template fallback)
+
+start.sh                        starts app + Cloudflare Tunnel, prints public URL
 ```
 
 ---
@@ -157,16 +197,12 @@ src/lib/
 git clone https://github.com/Shameer24/Bounty-Hunter.git
 cd Bounty-Hunter
 npm install
-cp .env.example .env.local   # fill in CRON_SECRET and ANTHROPIC_API_KEY
+npx playwright install chromium
+cp .env.example .env.local
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
-
-If Playwright fails because Chromium is missing:
-```bash
-npx playwright install chromium
-```
 
 ---
 
@@ -174,48 +210,35 @@ npx playwright install chromium
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `CRON_SECRET` | Production | Protects `/api/cron` from unauthorized access |
-| `ANTHROPIC_API_KEY` | Recommended | Enables Claude Vision design scoring + Claude Haiku email drafting. Pipeline works without it — falls back to heuristics + templates. |
+| `CRON_SECRET` | Yes | Protects `/api/cron` from unauthorized access |
+| `ANTHROPIC_API_KEY` | Recommended | Enables Claude Vision + Claude Haiku. Pipeline works without it — falls back to heuristics + templates. |
 | `NEXT_PUBLIC_BASE_URL` | Optional | Fallback base URL for absolute links in cron responses |
 
 ---
 
 ## Automation with OpenClaw
 
-The `/api/cron` endpoint is designed to be called by [OpenClaw](https://myclaw.ai) on a daily schedule. The recommended setup uses a **Cloudflare Tunnel** to expose the local app publicly — no paid hosting or deployment required. A startup script handles everything:
+`start.sh` starts the app and opens a Cloudflare Tunnel in one command — no deployment or hosting required:
 
 ```bash
 ./start.sh
 ```
 
-This starts the Next.js dev server and Cloudflare Tunnel in the background, then prints the public URL:
-
+Output:
 ```
 ✓ Bounty Hunter is running
   Local:  http://localhost:3000
   Public: https://random-words.trycloudflare.com
 ```
 
-MyClaw is configured to run `start.sh` automatically each morning — it reads the public URL from the script output, calls the cron endpoint, creates Gmail drafts per lead, and posts a Slack summary. No terminals needed.
-
-Full setup: [openclaw-setup.md](./openclaw-setup.md)
+OpenClaw runs `start.sh` automatically each morning, reads the public URL, calls the cron endpoint, creates Gmail drafts per lead, and posts a Slack summary. Full setup: [openclaw-setup.md](./openclaw-setup.md)
 
 ---
 
 ## What I'd Build with More Time
 
-- **Durable storage** — swap the file-backed store for Redis or a database so shareable links survive restarts and scale across instances
+- **Durable storage** — swap the file store for Redis or a database so shareable links survive restarts
 - **CRM integration** — push leads into HubSpot, Pipedrive, or Airtable
-- **Email deliverability** — SMTP integration with open-rate tracking
-- **Historical tracking** — re-audit domains weekly and show score trends over time
-- **Browser-first scraping** — run all audits through Playwright for better coverage of JS-rendered sites
-
----
-
-## Operational Notes
-
-- Discovery is code-driven domain generation, not search-engine scraping
-- The visual analyzer uses Claude Haiku Vision when an API key is present; falls back to HTML/CSS heuristics
-- Some sites deliberately block automation — these return as `blocked` with partial results
-- Email drafts include `[YOUR NAME]`, `[YOUR COMPANY]` placeholders — review before sending
-- Shareable report/preview links work as long as the app is running; swap `store.js` for durable storage in production
+- **Email deliverability** — SMTP with open-rate tracking
+- **Historical tracking** — re-audit domains weekly, show score trends over time
+- **Browser-first scraping** — run all audits through Playwright for better JS-rendered site coverage
