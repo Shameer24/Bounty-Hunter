@@ -28,7 +28,8 @@
 import { runPipeline } from '@/lib/pipeline';
 import { getRandomKeyword } from '@/lib/keywords';
 
-export const maxDuration = 120;
+// 60s is safe on all Vercel tiers. Bump to 300 on Pro for count=5 runs.
+export const maxDuration = 60;
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -36,6 +37,7 @@ export async function GET(request) {
     secret: searchParams.get('secret'),
     keyword: searchParams.get('keyword'),
     count: parseInt(searchParams.get('count')) || 1,
+    demo: searchParams.get('demo') === 'true',
   }, request);
 }
 
@@ -50,15 +52,22 @@ export async function POST(request) {
     secret: body.secret,
     keyword: body.keyword,
     count: parseInt(body.count) || 1,
+    demo: body.demo === true,
   }, request);
 }
 
-async function handleCron({ secret, keyword, count }, request) {
-  // Auth check — skip if CRON_SECRET is not set (dev mode)
-  const expectedSecret = process.env.CRON_SECRET;
-  if (expectedSecret && secret !== expectedSecret) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+async function handleCron({ secret, keyword, count, demo }, request) {
+  // Demo mode — publicly accessible, capped at 1 keyword, used by the landing page
+  if (!demo) {
+    // Auth check — skip if CRON_SECRET is not set (dev mode)
+    const expectedSecret = process.env.CRON_SECRET;
+    if (expectedSecret && secret !== expectedSecret) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    }
   }
+
+  // Demo mode caps at 1 keyword regardless of what was requested
+  if (demo) count = 1;
 
   const baseUrl = getBaseUrl(request);
 

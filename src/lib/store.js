@@ -11,7 +11,11 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
 
-const STORE_PATH = join(process.cwd(), '.bounty-hunter-leads.json');
+// On Vercel (and other read-only serverless hosts) the project root is not
+// writable. Use /tmp instead — it's writable on all serverless platforms.
+const STORE_PATH = process.env.NODE_ENV === 'production'
+  ? '/tmp/.bounty-hunter-leads.json'
+  : join(process.cwd(), '.bounty-hunter-leads.json');
 
 /** In-memory cache — loaded from disk on first access */
 let leads = null;

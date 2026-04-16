@@ -1,169 +1,154 @@
-# Bounty Hunter — OpenClaw Automation Setup
+# Bounty Hunter — Automation Setup
 
-## Overview
-
-OpenClaw calls your deployed Bounty Hunter API, gets audit leads for random or user-specified keywords, and creates Gmail drafts for review.
-
-This repo now hunts premium domain variations from a keyword instead of searching for local businesses. A request like `plumber` can fan out into domains such as `plumber.com`, `plumbing.com`, and `theplumber.com`, then audit whichever ones are live.
+**MyClaw manages everything** — it starts the app, opens the tunnel, gets the public URL, runs the pipeline, creates Gmail drafts, and posts the Slack summary. You don't open a terminal.
 
 ---
 
-## 1. Deploy Bounty Hunter
+## 1. One-time Setup
 
-Deploy to Vercel or any Node.js host that can run Next.js and Playwright:
+Clone the repo and install dependencies:
 
 ```bash
-vercel --prod
+git clone https://github.com/Shameer24/Bounty-Hunter.git
+cd Bounty-Hunter
+npm install
+cp .env.example .env.local
 ```
 
-Note your deployed URL (e.g. `https://bounty-hunter-xxx.vercel.app`).
+Fill in `.env.local`:
+```
+CRON_SECRET=bh_abc123xyz
+ANTHROPIC_API_KEY=sk-ant-...
+```
 
-If your environment does not already have Playwright browser binaries available, install Chromium during setup:
-
+Install Chromium for Playwright (used as fallback scraper):
 ```bash
 npx playwright install chromium
 ```
 
-Set environment variable in Vercel dashboard:
-- `CRON_SECRET` — any random string (e.g. `bh_s3cr3t_abc123`). Protects the cron endpoint.
-- `NEXT_PUBLIC_BASE_URL` — optional fallback origin for absolute report/preview links.
-
----
-
-## 2. Test the Cron Endpoint
-
-```
-# Random keyword — picks from the built-in word pool automatically
-GET https://your-app.vercel.app/api/cron?secret=YOUR_SECRET
-
-# Your own keyword
-GET https://your-app.vercel.app/api/cron?secret=YOUR_SECRET&keyword=plumber
-
-# Direct domain audit
-GET https://your-app.vercel.app/api/cron?secret=YOUR_SECRET&keyword=lawyer.com
-
-# Multiple random keywords in one run (max 5)
-GET https://your-app.vercel.app/api/cron?secret=YOUR_SECRET&count=3
-```
-
-Returns JSON:
-```json
-{
-  "keywords": ["falcon"],
-  "date": "2026-04-15",
-  "total": 4,
-  "leads": [
-    {
-      "keyword": "falcon",
-      "domain": "falcon.com",
-      "business_name": "Falcon",
-      "grade": "D",
-      "score": 32,
-      "email_subject": "falcon.com — quick website audit",
-      "email_body": "Hi, ...",
-      "report_url": "https://your-app.vercel.app/api/view/report?domain=falcon.com",
-      "preview_url": "https://your-app.vercel.app/api/view/preview?domain=falcon.com",
-      "contact": { "email": "info@falcon.com", "phone": null }
-    }
-  ]
-}
+Make the startup script executable:
+```bash
+chmod +x start.sh
 ```
 
 ---
 
-The cron route also accepts `POST` with the same fields in JSON:
+## 2. Connect Gmail + Slack to MyClaw
 
-```json
-{ "secret": "YOUR_SECRET", "keyword": "plumber" }
-```
+**Gmail:**
+1. MyClaw dashboard → **Integrations** → **Gmail** → **Connect**
+2. Authorize with your Google account
+3. Grant permission to create drafts
 
-## 3. Configure OpenClaw
-
-In your MyClaw dashboard, create a new **Scheduled Task**:
-
-**Schedule:** Daily at 7:00 AM (or your preferred time)
-
-**OpenClaw Prompt:**
-
-```
-You are my lead generation assistant. Every morning, do the following:
-
-1. Call this URL to get today's audit leads:
-   GET https://YOUR_APP_URL/api/cron?secret=YOUR_CRON_SECRET&count=3
-
-   This audits 3 random keywords worth of premium domains. Each keyword
-   generates multiple domain variations (keyword.com, keyword.net, thekeyword.com, etc.)
-   and audits every live one.
-
-2. Parse the JSON response. For each lead in the "leads" array:
-
-   a. Create a Gmail draft with:
-      - To: the lead's contact.email (if available, leave blank if null)
-      - Subject: the lead's email_subject
-      - Body: the lead's email_body
-      
-   b. If no email was found but a phone is available, note it in the summary.
-
-3. After processing all leads, send me a summary message:
-   - Keywords audited today
-   - How many domains found and audited
-   - How many Gmail drafts created
-   - Top 3 best opportunities (lowest score = most room for improvement)
-   - Any leads needing manual contact lookup
-
-Keep the summary short and scannable.
-```
-
-**Required MyClaw Integrations:**
-- Gmail (for creating drafts)
-- WhatsApp / Telegram / etc. (for the morning summary)
+**Slack:**
+1. MyClaw dashboard → **Integrations** → **Slack** → **Connect**
+2. Authorize your workspace
+3. Create a `#leads` channel for daily summaries
 
 ---
 
-## 4. Two Input Modes
+## 3. Create the Scheduled Task in MyClaw
 
-### Random mode (default)
-Omit the `keyword` param. The system picks from a broad built-in word pool spanning services, tech, food, nature, lifestyle, real estate, abstract brand words, and more. No repeats within a server lifecycle.
+In MyClaw → **Scheduled Tasks** → **New Task**
 
-Use `count=N` (max 5) to audit multiple random keywords per run.
+**Schedule:** Daily at 8:00 AM
 
-### User-fed mode
-Send a keyword or a specific domain:
+**Task prompt** (replace the path and secret with your values):
+
 ```
-GET /api/cron?secret=...&keyword=dentist
-GET /api/cron?secret=...&keyword=lawyer.com
+You are my daily lead generation assistant for The Bounty Hunter.
+
+Every morning, follow these steps in order:
+
+STEP 1 — Start the app and get the public URL
+Run this shell script on my computer:
+  /path/to/Bounty-Hunter/start.sh
+
+Wait for it to finish. It will print a line like:
+  Public: https://random-words.trycloudflare.com
+
+Extract that URL. If the script fails or no URL appears, stop and notify me on Slack.
+
+STEP 2 — Fetch today's leads
+Make a GET request to:
+  {PUBLIC_URL}/api/cron?secret=bh_abc123xyz&count=3
+
+This audits 3 random keywords. Each one generates premium .com domain variants,
+checks which are live, scrapes and scores each site across 4 pillars (Identity,
+Contact, Links, Design), and drafts a personalized outreach email via Claude Haiku.
+
+STEP 3 — Create Gmail drafts
+For each lead in the "leads" array:
+  - To: lead.contact.email (leave blank if null)
+  - Subject: lead.email_subject
+  - Body: lead.email_body
+  (Body contains [YOUR NAME] / [YOUR COMPANY] placeholders — leave them as-is)
+
+STEP 4 — Post summary to Slack (#leads channel)
+Short, scannable message:
+  ✦ Date + keywords audited today
+  ✦ Total domains found and graded
+  ✦ Top 3 opportunities (lowest score = worst site = best lead):
+      Domain | Grade | Score/100 | Biggest issue
+  ✦ Gmail drafts created: N
+  ✦ Leads needing manual contact lookup (no email found): list them
 ```
 
-You can also message OpenClaw directly: *"Run a bounty hunt for 'wedding'"* and have it call the endpoint with that keyword.
+Save and enable the task.
+
+---
+
+## 4. Ad-hoc On-Demand Runs
+
+Message MyClaw directly at any time:
+
+> "Run a bounty hunt for 'wedding photographer'"
+
+It starts the app (if not already running), calls the cron endpoint with that keyword, creates the Gmail draft, and confirms.
+
+Or for a specific domain:
+
+> "Audit lawyer.com for me"
 
 ---
 
 ## 5. Your Daily Workflow
 
-1. **Morning**: OpenClaw runs automatically, audits random domains, creates Gmail drafts
-2. **Summary**: You get a message with the day's leads and top opportunities
-3. **Review**: Open Gmail drafts, click the report/preview links to verify
-4. **Personalize**: Replace `[YOUR NAME]`, `[YOUR COMPANY]`, etc. with your details
-5. **Send**: Hit send on the promising ones
-6. **Ad-hoc**: Message OpenClaw anytime with a specific keyword to run on demand
+1. **8 AM** — MyClaw starts your local app, opens the tunnel, audits domains
+2. **Check Slack** — read the `#leads` summary
+3. **Open Gmail** — review the drafts, click the report/preview links
+4. **Personalize** — fill in `[YOUR NAME]`, `[YOUR COMPANY]`, etc.
+5. **Send** the promising ones
 
 ---
 
-## 6. Environment Variables
+## 6. How the Pipeline Works
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `CRON_SECRET` | Production | Auth token for `/api/cron` (if unset, cron route is open in dev mode) |
-| `NEXT_PUBLIC_BASE_URL` | No | Fallback base URL if auto-detection fails |
+```
+start.sh
+  → npm run dev          (Next.js app on localhost:3000)
+  → cloudflared tunnel   (exposes it publicly, prints URL)
+
+MyClaw calls: GET {tunnel-url}/api/cron?secret=...&count=3
+  → Discoverer   — generates premium domain variants from keyword
+  → Resolver     — live | parked | blocked | down
+  → Scraper      — homepage + sub-pages (Playwright fallback for blocked sites)
+  → Analyzer     — Claude Haiku Vision design scoring (heuristics fallback)
+  → Scorer       — 4-pillar rubric: Identity, Contact, Links, Design
+  → Drafter      — Claude Haiku personalized email (template fallback)
+  → Returns JSON with leads, grades, email drafts, report/preview links
+
+MyClaw → Gmail drafts
+MyClaw → Slack summary
+```
 
 ---
 
 ## 7. Operational Notes
 
-- **Start with count=1** to verify everything works, then scale up to 3-5
-- **Parked/down domains get grade F** — these are great outreach targets since the domain is premium but wasted
-- **Blocked domains** return partial results instead of being marked dead. These usually need manual follow-up or a richer browser audit.
-- **The word pool is broad** — you'll get everything from "lawyer" to "falcon" to "zenith". This casts a wide net for premium domains with weak websites.
-- **The report and preview links depend on stored lead payloads.** Locally they are written to `.bounty-hunter-leads.json`; on serverless they can disappear across cold starts or instance changes.
-- **For durable share links**, replace the file-backed store with Redis, KV, or a database.
-- **Ad-hoc runs**: tell OpenClaw *"Hunt for 'sushi'"* and have it call the endpoint with that keyword
+- **Tunnel URL changes on each start** — that's fine, MyClaw reads it fresh from the script output each morning
+- **ANTHROPIC_API_KEY** — enables Claude Haiku Vision + Claude Haiku email drafting. Without it, the pipeline falls back to heuristics + templates. Both paths produce real output
+- **Parked / down domains score 0** — highest-opportunity leads: premium domain, no usable website behind it
+- **Blocked domains score ~50** — live site with bot protection; worth a manual follow-up
+- **Report + preview links** work as long as the app is running locally
+- **To stop everything:** `pkill -f "next dev"; pkill -f "cloudflared tunnel"`
