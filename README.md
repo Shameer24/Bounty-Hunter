@@ -4,13 +4,11 @@
 
 Enter a keyword like `plumber` — the system generates premium domain variations (`plumber.com`, `plumbing.com`, `theplumber.com`, …), checks which are live, audits each site across 4 pillars, scores them 0–100, produces shareable audit reports and redesign previews, and drafts personalized outreach emails. Worst scores first, because those are the best opportunities.
 
-You can also paste a domain directly like `lawyer.com` to audit a single site.
-
 ---
 
 ## Why This Project
 
-This is my submission for the **Model Jockey (AI Engineer)** role at Couple.com.
+This is my submission for the **Model Jockey (AI Engineer)** role at Lawyer.com
 
 The thesis: short `.com` domains have real commercial value, but many sit behind outdated, broken, or parked websites. The Bounty Hunter finds those mismatches and turns them into leads — automatically, every day, via an OpenClaw-powered pipeline that runs the audits, creates Gmail drafts, and posts a Slack summary each morning.
 
@@ -103,7 +101,7 @@ Progress streams back to the UI in real-time via NDJSON. Skills 2 and 3 run in p
 | Email drafting | **Claude Haiku** | Bounded, structured writing task. All the data is in hand — just needs fluent prose. Fast and cheap; Sonnet would be overkill. Falls back to a template-based draft. |
 | Daily orchestration | **OpenClaw (Claude)** | Complex multi-step reasoning: read JSON results, decide what to draft, act on Gmail, compose a Slack summary. This is where the reasoning budget goes. |
 
-This is the core Model Jockey principle: don't use an expensive model for a task a cheap one handles equally well. Every AI step has a fallback — the pipeline produces real, usable output at any budget level.
+Every AI step has a fallback — the pipeline produces real, usable output at any budget level.
 
 ---
 
